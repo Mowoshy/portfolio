@@ -98,3 +98,62 @@ export function animate(duration, paint){
     else requestAnimationFrame(tick)
   })
 }
+
+// Keep the fish below the rod and bobber, so casting never interrupts them.
+const fishLayer = document.createElement('canvas')
+fishLayer.width = canvas.width
+fishLayer.height = canvas.height
+fishLayer.setAttribute('aria-hidden', 'true')
+canvas.after(fishLayer)
+const water = fishLayer.getContext('2d')
+const motionPreference = matchMedia('(prefers-reduced-motion: reduce)')
+const swimmers = [
+  {period: 25000, offset: .22, lane: .37, direction: 1, colors: ['#30618c','#67a9b6','#9ac5c9']},
+  {period: 31000, offset: .36, lane: .68, direction: -1, colors: ['#3b658c','#80b4bc','#b2d3d3']},
+  {period: 28000, offset: .75, lane: .46, direction: 1, colors: ['#345784','#689ab5','#a0c5d2']},
+]
+const fishPixels = [
+  '  11      ',
+  '  1231  1 ',
+  ' 12222111 ',
+  '124322211 ',
+  ' 12222111 ',
+  '  1111  1 ',
+]
+function swim(now) {
+  water.clearRect(0,0,fishLayer.width,fishLayer.height)
+  for (const fish of swimmers) {
+    const phase = (now / fish.period + fish.offset) % 1
+    const y = Math.round((fish.direction === 1 ? phase : 1-phase) * 144 - 8)
+    const [left,right] = banks(y)
+    const x = Math.round(left + (right-left) * fish.lane + 3*Math.sin(phase*16))
+    const facing = fish.direction === 1 ? (y < 71 ? -1 : 1) : (y < 71 ? 1 : -1)
+    const wag = motionPreference.matches ? 0 : Math.round(Math.sin(now/95 + fish.offset*10))
+    fishPixels.forEach((row,dy)=>{
+      for(let dx=0;dx<row.length;dx++){
+        const tone = Number(row[dx])
+        if(!tone)continue
+        const px = x + (dx-4) * -facing
+        const py = y + dy - 3 + (dx>=7 ? wag : 0)
+        const [bankLeft,bankRight] = banks(py)
+        if(px<=bankLeft+3 || px>=bankRight-3)continue
+        fill(water,tone===4?'#294a70':fish.colors[tone-1],px,py,1,1)
+      }
+    })
+  }
+}
+let swimFrame, lastSwim = -Infinity
+function swimLoop(now) {
+  if(now-lastSwim >= 48){swim(now);lastSwim=now}
+  swimFrame=requestAnimationFrame(swimLoop)
+}
+function syncSwimming(){
+  cancelAnimationFrame(swimFrame)
+  if(document.hidden)return
+  if(motionPreference.matches)swim(0)
+  else swimLoop(performance.now())
+}
+motionPreference.addEventListener('change',syncSwimming)
+document.addEventListener('visibilitychange',syncSwimming)
+syncSwimming()
+
