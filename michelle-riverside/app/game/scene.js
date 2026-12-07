@@ -1325,9 +1325,9 @@ function clearTitle() {
     scale = Math.max(.6, scale * (ceiling - box.top) / box.height)
     ;[frame, box] = place(scale)
   }
-  // Then let it settle down the open sky to just above the rooftops, nudging back up if moving clear of the tree put it over taller towers
+  // Then let it settle a little way down the open sky (never right onto the rooftops), nudging back up if moving clear of the tree put it over taller towers
   const ceiling = roofline(frame, box.left, box.right) - 14
-  const drop = Math.floor(ceiling - box.bottom)
+  const drop = Math.floor(Math.min(16, ceiling - box.bottom))
   if (drop < 4) return
   ;[frame, box] = place(scale, drop)
   const over = box.bottom - (roofline(frame, box.left, box.right) - 14)
