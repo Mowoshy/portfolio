@@ -15,13 +15,15 @@ const random = () => {seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; retu
 const pick = list => list[Math.floor(random() * list.length)]
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v))
 const lerp = (a, b, t) => a + (b - a) * t
+// How fast the world falls away with distance (see "Look" near the end): the ground sinks by CURVE times
+// the square of its depth from the camera, so the far shore rolls gently over the horizon
+const CURVE = .0006
 
 let renderer = null
 try {
   renderer = new THREE.WebGLRenderer({canvas, antialias: true})
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
-  renderer.shadowMap.enabled = true
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap
+  // No shadow maps: soft painted ovals under things ground them instead (see "Soft round shadows")
 } catch {
   renderer = null
 }
@@ -34,12 +36,6 @@ const hemi = new THREE.HemisphereLight('#efe6ff', '#3f8f80', 1.5)
 world.add(hemi)
 const sun = new THREE.DirectionalLight('#ffeef4', 2)
 sun.position.set(-6, 10, 7)
-sun.castShadow = true
-sun.shadow.mapSize.set(2048, 2048)
-Object.assign(sun.shadow.camera, {left: -14, right: 14, top: 12, bottom: -12, near: 1, far: 40})
-sun.shadow.bias = -.0005
-sun.shadow.normalBias = .02
-sun.shadow.intensity = .72 // soft, not black, shadows
 world.add(sun)
 // A warm rim light from behind and to the right, opposite the key, to edge shapes against the sky
 const rim = new THREE.DirectionalLight('#ffb98f', 1.4)
@@ -79,7 +75,9 @@ function soften(hex) {
   return '#' + c.getHexString()
 }
 const toned = extra => extra.emissive ? {...extra, emissive: tone(extra.emissive)} : extra
-const solid = (color, extra = {}) => new THREE.MeshStandardMaterial({color: tone(color), flatShading: true, roughness: .85, metalness: 0, ...toned(extra)})
+// Matte Lambert surfaces: soft painted shading with no shine, and cheaper per pixel than physically based
+// materials. Roughness and metalness, which Lambert lacks, are dropped from the options.
+const solid = (color, {roughness, metalness, ...extra} = {}) => new THREE.MeshLambertMaterial({color: tone(color), flatShading: true, ...toned(extra)})
 const flat = (color, extra = {}) => new THREE.MeshBasicMaterial({color: tone(color), ...toned(extra)})
 function add(parent, geometry, material, position = [0, 0, 0], rotation, scale) {
   const mesh = new THREE.Mesh(geometry, material)
@@ -116,7 +114,7 @@ function bake(root) {
     const [first] = batch[0]
     const parts = batch.map(([mesh, relative]) => {
       const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
-      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name)
+      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && !(name === 'uv' && mesh.material.map)) g.deleteAttribute(name)
       if (!g.attributes.normal) g.computeVertexNormals()
       return g.applyMatrix4(relative)
     })
@@ -173,6 +171,65 @@ function jitter(geometry, amount) {
   return geometry
 }
 
+// Painted textures ------------------------------------------------------
+// Small tiles drawn once at start-up. They use their own random sequence, so the seeded layout of
+// the trees, rocks and grass is untouched.
+let grain = 917
+const speck = () => {grain = (Math.imul(grain, 1664525) + 1013904223) >>> 0; return grain / 4294967296}
+function canvasTexture(size, draw) {
+  const c = document.createElement('canvas')
+  c.width = c.height = size
+  draw(c.getContext('2d'), size)
+  const texture = new THREE.CanvasTexture(c)
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping
+  return texture
+}
+// Draws a shape at (x, y) and again across each edge it might cross, so the tile repeats without seams
+function wrapped(size, x, y, reach, draw) {
+  for (const dx of [-size, 0, size]) for (const dy of [-size, 0, size]) {
+    if (x + dx + reach > 0 && x + dx - reach < size && y + dy + reach > 0 && y + dy - reach < size) draw(x + dx, y + dy)
+  }
+}
+function blot(g, size, x, y, r, rgb, alpha) {
+  wrapped(size, x, y, r, (px, py) => {
+    const glow = g.createRadialGradient(px, py, 0, px, py, r)
+    glow.addColorStop(0, `rgba(${rgb},${alpha})`)
+    glow.addColorStop(1, `rgba(${rgb},0)`)
+    g.fillStyle = glow
+    g.fillRect(px - r, py - r, r * 2, r * 2)
+  })
+}
+// Grass: soft blotches of warm, sunlit yellow-green and cool teal, then a fine painted speckle. It
+// multiplies the ground's own colours, so it is drawn in near-white tints.
+const grassTexture = canvasTexture(256, (g, size) => {
+  g.fillStyle = 'rgb(236,236,232)'
+  g.fillRect(0, 0, size, size)
+  for (let i = 0; i < 70; i++) {
+    const warm = speck() < .5
+    blot(g, size, speck() * size, speck() * size, 14 + speck() * 30, warm ? '255,244,170' : '140,186,196', warm ? .75 : .7)
+  }
+  for (let i = 0; i < 520; i++) {
+    const light = speck() < .55
+    blot(g, size, speck() * size, speck() * size, 3 + speck() * 5, light ? '255,255,214' : '128,172,176', light ? .6 : .55)
+  }
+})
+// Leaves: overlapping rounded leaves, each lit along its upper edge, in pale greys that the canopy's
+// seasonal colour tints
+const leafTexture = canvasTexture(128, (g, size) => {
+  g.fillStyle = 'rgb(214,214,214)'
+  g.fillRect(0, 0, size, size)
+  for (let i = 0; i < 150; i++) {
+    const x = speck() * size, y = speck() * size, turn = speck() * Math.PI, length = 6 + speck() * 6, shade = Math.round(180 + speck() * 60)
+    wrapped(size, x, y, length, (px, py) => {
+      g.fillStyle = `rgb(${shade},${shade},${shade})`
+      g.beginPath(); g.ellipse(px, py, length, length * .55, turn, 0, Math.PI * 2); g.fill()
+      g.fillStyle = 'rgba(255,255,255,.35)'
+      g.beginPath(); g.ellipse(px, py - length * .2, length * .7, length * .25, turn, 0, Math.PI * 2); g.fill()
+    })
+  }
+})
+leafTexture.repeat.set(3, 2)
+
 // Sky ----------------------------------------------------------------
 const skyGeometry = new THREE.SphereGeometry(200, 32, 20)
 skyGeometry.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(skyGeometry.attributes.position.count * 3), 3))
@@ -206,7 +263,7 @@ function ground(x, z) {
   return Math.min(.32, -.06 - d * .45) + hills * Math.min(1, -d / 2)
 }
 
-let terrainColor, terrainBase, terrainHeight
+let terrainColor, terrainBase, terrainHeight, terrainX, terrainZ
 {
   const geometry = new THREE.PlaneGeometry(48, 32, 120, 80).rotateX(-Math.PI / 2).translate(0, 0, -8)
   const p = geometry.attributes.position
@@ -215,7 +272,7 @@ let terrainColor, terrainBase, terrainHeight
     p.setXYZ(i, x, ground(x, z), z)
   }
   const loose = geometry.toNonIndexed()
-  const q = loose.attributes.position, kept = [], colors = []
+  const q = loose.attributes.position, kept = [], colors = [], kinds = []
   const grass = ['#36a88e', '#2e9a82', '#44b59b', '#2a8f78', '#a6c95e'].map(c => new THREE.Color(tone(c)))
   const sand = ['#dcc391', '#d0b581'].map(c => new THREE.Color(tone(c)))
   const bed = ['#5c9f9b', '#4f9290'].map(c => new THREE.Color(tone(c)))
@@ -227,26 +284,43 @@ let terrainColor, terrainBase, terrainHeight
     const patch = Math.sin(x * .9) + Math.cos(z * .8) + Math.sin((x + z) * .6)
     const color = y < -.12 ? pick(bed) : y < .1 ? pick(sand) :
       random() < .05 ? grass[4] : patch > 1.2 ? grass[2] : patch < -1.2 ? grass[3] : grass[random() < .5 ? 0 : 1]
+    const kind = y < -.12 ? 0 : y < .1 ? 1 : 2
     for (let k = 0; k < 3; k++) {
       kept.push(q.getX(i + k), q.getY(i + k), q.getZ(i + k))
       colors.push(color.r, color.g, color.b)
+      kinds.push(kind)
     }
+  }
+  // Each corner takes the average colour of the faces of its own kind that meet there, so grass and sand
+  // each shade smoothly under the painted texture, while the edge between them stays crisp
+  const corner = i => kept[i * 3].toFixed(3) + ',' + kept[i * 3 + 2].toFixed(3) + ',' + kinds[i], sums = new Map()
+  for (let i = 0; i < kept.length / 3; i++) {
+    const sum = sums.get(corner(i)) || [0, 0, 0, 0]
+    sum[0] += colors[i * 3]; sum[1] += colors[i * 3 + 1]; sum[2] += colors[i * 3 + 2]; sum[3]++
+    sums.set(corner(i), sum)
+  }
+  for (let i = 0; i < kept.length / 3; i++) {
+    const [r, g, b, n] = sums.get(corner(i))
+    colors[i * 3] = r / n; colors[i * 3 + 1] = g / n; colors[i * 3 + 2] = b / n
   }
   const terrain = new THREE.BufferGeometry()
   terrain.setAttribute('position', new THREE.Float32BufferAttribute(kept, 3))
+  terrain.setAttribute('uv', new THREE.Float32BufferAttribute(kept.flatMap((v, i) => i % 3 === 1 ? [] : [v * .16]), 2))
   terrainColor = new THREE.Float32BufferAttribute(colors, 3)
   terrainBase = Float32Array.from(colors)
   terrainHeight = kept.filter((_, i) => i % 3 === 1)
+  terrainX = kept.filter((_, i) => i % 3 === 0)
+  terrainZ = kept.filter((_, i) => i % 3 === 2)
   terrain.setAttribute('color', terrainColor)
-  terrain.computeVertexNormals()
-  add(world, terrain, solid('#ffffff', {vertexColors: true}))
+  terrain.setAttribute('normal', between(terrain, 1).attributes.normal)
+  add(world, terrain, solid('#ffffff', {vertexColors: true, flatShading: false, map: grassTexture}))
 }
 
 const waterMaterial = solid('#4f96c6', {transparent: true, opacity: .62, roughness: .25})
 const waterGeometry = new THREE.PlaneGeometry(48, 32, 72, 48).rotateX(-Math.PI / 2).translate(0, 0, -8)
 const waterBase = Float32Array.from(waterGeometry.attributes.position.array)
 add(world, waterGeometry, waterMaterial).castShadow = false
-add(world, new THREE.PlaneGeometry(400, 160).rotateX(-Math.PI / 2), waterMaterial, [0, 0, -104]).castShadow = false
+add(world, new THREE.PlaneGeometry(400, 160, 40, 32).rotateX(-Math.PI / 2), waterMaterial, [0, 0, -104]).castShadow = false // divided so it can curve with the world
 function waves(t) {
   const p = waterGeometry.attributes.position
   for (let i = 0; i < p.count; i++) {
@@ -372,11 +446,12 @@ const flowers = []
 // Roughly where the camera sits, for skipping flowers that face away from it
 const viewer = new THREE.Vector3(1.2, 2.8, 10.5)
 const bulbs = [], toppers = [] // winter string lights and tree-top stars, in world space
+const shadows = [] // [x, z, radius] of each soft round shadow on the ground
 const flowerTones = ['#f7a9aa', '#fab9b6', '#fbcac6', '#fdd8d4', '#f4a1b3', '#f8b8c6'].map(c => new THREE.Color(tone(c)))
 const shadowTone = new THREE.Color(tone('#d892ac'))
 const up = new THREE.Vector3(0, 0, 1)
 // Materials the seasons change. They are shared by every tree, so each merges into one mesh.
-const canopyFill = solid('#d892ac', {roughness: 1, emissive: '#c97c99', emissiveIntensity: .45})
+const canopyFill = solid('#d892ac', {emissive: '#c97c99', emissiveIntensity: .45, map: leafTexture, emissiveMap: leafTexture})
 // Soft snow caps that sit on top of each canopy tier whenever it snows
 const snowCap = solid('#ffffff', {roughness: 1, flatShading: false, emissive: '#dfe6f0', emissiveIntensity: .22})
 // A puffy cap: the top of a sphere with gentle lumps, whose edge hangs down in rounded drips
@@ -404,6 +479,7 @@ function cherry(x, z, size) {
   tree.position.set(x, ground(x, z) - .05, z)
   tree.scale.setScalar(size)
   tree.rotation.y = random() * 6
+  shadows.push([x, z, 1.5 * size])
   const bark = solid('#82684f')
   add(tree, new THREE.CylinderGeometry(.3, .4, 1.7, 8), bark, [0, .85, 0])
   for (let k = 0; k < 4; k++) {
@@ -470,9 +546,9 @@ const nearCat = (x, z) => (x - 3.4) ** 2 + (z - .5) ** 2 < 2.2
 // open sky on the left belongs to the tagline.
 let edgeTree = null
 function cleared(x, z, size) {
-  const marks = [flowers.length, bulbs.length, toppers.length, canopies.length, scenery.children.length]
+  const marks = [flowers.length, bulbs.length, toppers.length, canopies.length, scenery.children.length, shadows.length]
   cherry(x, z, size)
-  flowers.length = marks[0]; bulbs.length = marks[1]; toppers.length = marks[2]; canopies.length = marks[3]
+  flowers.length = marks[0]; bulbs.length = marks[1]; toppers.length = marks[2]; canopies.length = marks[3]; shadows.length = marks[5]
   scenery.children.slice(marks[4]).forEach(o => scenery.remove(o))
 }
 ;[[3.4, 2.6, 1.6], [.4, 3.8, 1.8], [-2.6, 2.2, 1.5], [-5.4, 3, 1.6], [5.6, 4.8, 1.7], [-7.4, 6.6, 1.5]]
@@ -579,6 +655,7 @@ function flutter(dt, t) {
 const rockColors = ['#8d968f', '#7a847e', '#a2aaa0']
 function rock(x, z, size) {
   const geometry = jitter(new THREE.IcosahedronGeometry(size, 0), size * .35)
+  shadows.push([x, z, size * 1.3])
   add(scenery, geometry, solid(pick(rockColors)), [x, Math.max(ground(x, z), -.05) + size * .15, z], [random(), random() * 6, 0], [1, .65, 1])
 }
 ;[[-4.6, 4.2, .4], [-3.4, -1.2, .3], [2.4, 3.6, .3], [5.6, 2.6, .45], [-9, 1, .5], [7.6, -3.8, .35], [-1.2, 5.6, .22]]
@@ -640,8 +717,8 @@ const tail = new THREE.Group()
 const rod = new THREE.Group()
 const rodTip = new THREE.Object3D()
 const eyes = []
-const eyeGreen = new THREE.MeshStandardMaterial({color: '#d2f7c2', roughness: .9, emissive: '#a6d891', emissiveIntensity: .35})
-const eyeInk = new THREE.MeshStandardMaterial({color: '#15161c', roughness: .9})
+const eyeGreen = new THREE.MeshLambertMaterial({color: '#d2f7c2', emissive: '#a6d891', emissiveIntensity: .35})
+const eyeInk = new THREE.MeshLambertMaterial({color: '#15161c'})
 const arms = []
 const tuft = new THREE.Group() // white chest fur, tucked away under the raincoat
 const rainOutfit = new THREE.Group(), rainHat = new THREE.Group()
@@ -826,6 +903,7 @@ const catSpot = [rightBank(.5) + .8, .5]
 cat.position.set(catSpot[0], ground(...catSpot), catSpot[1])
 cat.rotation.y = -.8
 world.add(cat)
+shadows.push([catSpot[0], catSpot[1], .75])
 
 const bobber = new THREE.Group()
 add(bobber, new THREE.IcosahedronGeometry(.075, 1), solid('#e8604f', {roughness: .5}), [0, .03, 0])
@@ -914,7 +992,7 @@ const times = {
   },
 }
 const weathers = {
-  clear: {tint: null, amount: 0, fog: [20, 105], light: 1, snowy: 0},
+  clear: {tint: null, amount: 0, fog: [16, 96], light: 1, snowy: 0},
   rain: {tint: ['#8c92a6', '#262a3f'], amount: .55, fog: [12, 70], light: .5, snowy: 0},
   snow: {tint: ['#dfe2ec', '#4c5274'], amount: .5, fog: [14, 80], light: .7, snowy: .7},
 }
@@ -1160,7 +1238,7 @@ function placeButton() {
   for (const part of [...cat.children, ...torso.children]) if (part !== torso && part !== rod) box.expandByObject(part)
   let left = 1, right = 0, top = 1, bottom = 0
   for (let i = 0; i < 8; i++) {
-    corner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(camera)
+    curved(corner.set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z))
     const x = (corner.x + 1) / 2, y = (1 - corner.y) / 2
     left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y)
   }
@@ -1185,8 +1263,14 @@ skyline.traverse(mesh => {
   const corner = i => probe.fromBufferAttribute(p, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld).toArray()
   for (let i = 0; i < (index ? index.count : p.count); i += 3) rooftops.push([corner(i), corner(i + 1), corner(i + 2)])
 })
-const toScreen = (frame, point) => {
-  probe.set(...point).project(camera)
+// Where a world point lands on screen, sunk by the world's curve unless it is drawn uncurved (the clouds)
+function curved(v, bend = true) {
+  v.applyMatrix4(camera.matrixWorldInverse)
+  if (bend) v.y -= CURVE * v.z * v.z
+  return v.applyMatrix4(camera.projectionMatrix)
+}
+const toScreen = (frame, point, bend = true) => {
+  curved(probe.set(...point), bend)
   return [frame.left + (probe.x + 1) / 2 * frame.width, frame.top + (1 - probe.y) / 2 * frame.height, probe.z]
 }
 // The highest point of any skyline face that reaches between two screen x positions, with a little margin either
@@ -1211,7 +1295,7 @@ function place(scale, drop = 0) {
   if (wide.matches) {
     let floor = -Infinity
     for (const [y, near, far] of cloudFloors) {
-      for (const z of [near, far]) floor = Math.max(floor, toScreen(frame, [camera.position.x, y, z])[1])
+      for (const z of [near, far]) floor = Math.max(floor, toScreen(frame, [camera.position.x, y, z], false)[1])
     }
     hero.style.setProperty('--clear-top', Math.max(0, Math.ceil(floor + 14 - intro.getBoundingClientRect().top)) + drop + 'px')
   }
@@ -1292,6 +1376,54 @@ setMood(torontoClock(), 'clear')
 setSeason(torontoSeason())
 follow()
 setInterval(follow, 10 * 60 * 1000)
+// Soft round shadows ----------------------------------------------------
+// Instead of real-time shadow maps, a soft oval of cool teal shade is painted into the ground's own
+// colours under each tree, rock and the cat. It follows every bump of the ground, costs nothing per
+// frame, and spares the GPU a second pass over the whole scene. Snow is laid over it in setMood.
+{
+  const shade = new THREE.Color(tone('#3d6f73'))
+  const corners = terrainHeight.length
+  for (let i = 0; i < corners; i++) {
+    const x = terrainX[i], z = terrainZ[i]
+    let dark = 0
+    for (const [sx, sz, r] of shadows) {
+      const dx = (x - sx - r * .15) / r, dz = (z - sz + r * .12) / (r * .85) // nudged away from the sun, front left
+      const d = dx * dx + dz * dz
+      if (d < 1) dark = Math.max(dark, (1 - d) ** 1.4 * .62)
+    }
+    if (!dark) continue
+    for (let c = 0; c < 3; c++) terrainBase[i * 3 + c] *= lerp(1, [shade.r, shade.g, shade.b][c] / Math.max(shade.r, shade.g, shade.b) * .62, dark)
+  }
+}
+
+// Look ----------------------------------------------------------------
+// Two shader touches give the scene its soft, storybook finish:
+// - wrapped light on every matte surface: the lit side reaches round past the edge into the shade, so
+//   forms read soft and nothing goes dark, and the hemisphere light's teal ground colour tints the rest;
+// - the curved world: everything drawn with fog sinks a little with distance (see CURVE). The sky,
+//   clouds, moon and stars are drawn without fog and stay where they are.
+{
+  const wrap = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+    'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+    'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + .55 ) / 1.55 );')
+  const sink = `#include <project_vertex>
+  mvPosition.y -= ${CURVE.toFixed(5)} * mvPosition.z * mvPosition.z;
+  gl_Position = projectionMatrix * mvPosition;`
+  const materials = new Set()
+  world.traverse(o => {if (o.material) [].concat(o.material).forEach(m => materials.add(m))})
+  for (const material of materials) {
+    const own = Object.hasOwn(material, 'onBeforeCompile') ? material.onBeforeCompile : null // the twinkling bulbs
+    const bend = material.fog !== false, soft = material.isMeshLambertMaterial
+    if (!bend && !soft) continue
+    material.onBeforeCompile = (shader, renderer) => {
+      own?.(shader, renderer)
+      if (soft) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', wrap)
+      if (bend) shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', sink)
+    }
+    material.customProgramCacheKey = () => [bend, soft, own].join('|')
+  }
+}
+
 resize()
 sync()
 // Lift the loading screen once the first frame is on screen and the title font has arrived
