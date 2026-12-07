@@ -274,3 +274,8 @@ button:disabled{cursor:wait}
 /* Fishing status ("Waiting for a bite…", "No bites this time…"): plain white text centred at the bottom of the scene */
 .hero #status{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:3;display:block;width:max-content;max-width:min(560px,80vw);margin:0;padding:0;background:none;border-radius:0;font-family:var(--font-inter),Arial,sans-serif;font-size:15px;font-weight:500;text-align:center;color:#fff;text-shadow:0 1px 8px #2b1d2299}
 @media(max-width:800px){.hero #status{bottom:76px;font-size:14px}}
+
+/* The picture that pops up beside the pointer over the CN Tower or the dome */
+.landmark-pop{position:fixed;left:0;top:0;z-index:60;width:clamp(160px,16vw,230px);height:auto;border-radius:14px;box-shadow:0 12px 34px #1d163066;pointer-events:none;opacity:0;transform:scale(.6) rotate(-4deg);transform-origin:left bottom;transition:opacity .18s,transform .28s cubic-bezier(.3,1.5,.5,1)}
+.landmark-pop.on{opacity:1;transform:scale(1) rotate(0)}
+@media(prefers-reduced-motion:reduce){.landmark-pop{transition:opacity .18s;transform:none}}

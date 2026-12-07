@@ -337,6 +337,12 @@ const buildingMaterials = []
 const facades = new Map()
 const unreflected = new Set() // thin waterfront parts (seawall, sidewalk) the reflection can skip
 const towerGlass = solid('#4f4a72', {roughness: .35})
+// After dark the CN Tower wears Raptors red the way the real one does: the concrete stays dark, while a thin red
+// strip runs up the front of the shaft, the pod's rings glow red under a band of warm white lights, and the mast
+// above glows red to the tip. The stadium's dome glows blue. (See setMood.)
+const towerLit = [towerGlass], podLights = solid('#eeedea', {roughness: .5})
+const dome = solid('#ffffff', {roughness: .5, emissive: '#ffffff', emissiveIntensity: .12})
+const landmarks = new Set([dome]) // the CN Tower's and the dome's materials, for the hover picture
 {
   const shoreZ = -34
   for (let x = -60; x < 60; x += 1.6 + random() * 2) {
@@ -426,7 +432,7 @@ const towerGlass = solid('#4f4a72', {roughness: .35})
   add(stadium, new THREE.CylinderGeometry(5.6, 5.8, 1.7, 22), solid('#d4cbd8'), [0, .85, 0])
   add(stadium, new THREE.CylinderGeometry(5.64, 5.64, .38, 22), solid('#3e4a5a', {roughness: .4}), [0, .55, 0])
   add(stadium, new THREE.CylinderGeometry(5.63, 5.63, .16, 22), flat('#e0303f'), [0, 1.3, 0])
-  add(stadium, new THREE.SphereGeometry(5.65, 22, 5, 0, Math.PI * 2, 0, Math.PI / 2), solid('#ffffff', {roughness: .5, emissive: '#ffffff', emissiveIntensity: .12}), [0, 1.7, 0], null, [1, .38, 1])
+  add(stadium, new THREE.SphereGeometry(5.65, 22, 5, 0, Math.PI * 2, 0, Math.PI / 2), dome, [0, 1.7, 0], null, [1, .38, 1])
   add(stadium, new THREE.TorusGeometry(5.65, .1, 4, 26), solid('#eeeeec'), [0, 1.7, 0], [Math.PI / 2, 0, 0])
   skyline.add(stadium)
 
@@ -434,17 +440,22 @@ const towerGlass = solid('#4f4a72', {roughness: .35})
   const tower = new THREE.Group()
   tower.position.set(8, 0, shoreZ - 1.4)
   const concrete = solid('#b9acbd', {roughness: .7})
-  const white = solid('#eeedea', {roughness: .5})
+  const white = podLights
   const dark = towerGlass
+  const mast = solid('#b9acbd', {roughness: .7}), antenna = solid('#6f7378'), stripe = solid('#b9acbd', {roughness: .7})
+  towerLit.push(mast, antenna, stripe)
+  ;[concrete, white, dark, mast, antenna, stripe].forEach(m => landmarks.add(m))
   add(tower, new THREE.CylinderGeometry(.34, 1.05, 11.4, 3), concrete, [0, 5.7, 0])
+  // The strip: a sliver of a slightly larger shaft, pinched flat so only its front edge stands proud
+  add(tower, new THREE.CylinderGeometry(.36, 1.09, 11.3, 3), stripe, [0, 5.65, 0], null, [.08, 1, 1])
   add(tower, new THREE.CylinderGeometry(1.3, 1.3, .3, 14), white, [0, 11.35, 0])
   add(tower, new THREE.CylinderGeometry(1.5, 1.32, .6, 14), dark, [0, 11.8, 0])
   add(tower, new THREE.CylinderGeometry(1.42, 1.5, .4, 14), concrete, [0, 12.3, 0])
   add(tower, new THREE.CylinderGeometry(1.1, 1.3, .3, 14), dark, [0, 12.65, 0])
-  add(tower, new THREE.CylinderGeometry(.28, .33, 2.6, 6), concrete, [0, 14.1, 0])
+  add(tower, new THREE.CylinderGeometry(.28, .33, 2.6, 6), mast, [0, 14.1, 0])
   add(tower, new THREE.CylinderGeometry(.48, .42, .45, 10), dark, [0, 15.5, 0])
-  add(tower, new THREE.CylinderGeometry(.2, .26, 1.2, 6), concrete, [0, 16.3, 0])
-  add(tower, new THREE.CylinderGeometry(.05, .17, 3.4, 5), solid('#6f7378'), [0, 18.6, 0])
+  add(tower, new THREE.CylinderGeometry(.2, .26, 1.2, 6), mast, [0, 16.3, 0])
+  add(tower, new THREE.CylinderGeometry(.05, .17, 3.4, 5), antenna, [0, 18.6, 0])
   skyline.add(tower)
 
   // Lift the city onto a waterfront: a seawall, a sidewalk and a road behind. (Railings and lamp posts are too
@@ -459,7 +470,9 @@ const towerGlass = solid('#4f4a72', {roughness: .35})
   shore.forEach(m => unreflected.add(m))
 }
 // The far city is too far away for its shadows to reach the riverbank.
-live.add(towerGlass)
+towerLit.forEach(m => live.add(m))
+live.add(podLights)
+live.add(dome)
 buildingMaterials.forEach(m => live.add(m))
 skyline.traverse(o => {o.castShadow = false})
 bake(skyline)
@@ -486,7 +499,7 @@ for (const light of [hemi, sun, rim]) light.layers.enable(1)
 const farPicture = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType})
 const farScreen = new THREE.Vector2(), farClear = new THREE.Color()
 const farCard = new THREE.Mesh(new THREE.PlaneGeometry(400, 120), new THREE.ShaderMaterial({
-  uniforms: {picture: {value: farPicture.texture}, screen: {value: farScreen}, hazeColor: {value: world.fog.color}, haze: {value: .18}},
+  uniforms: {picture: {value: farPicture.texture}, screen: {value: farScreen}, hazeColor: {value: world.fog.color}, haze: {value: .3}},
   vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1. ); }',
   // The picture's edges blend with its clear background, so colour is divided back out of coverage
   fragmentShader: `uniform sampler2D picture; uniform vec2 screen; uniform vec3 hazeColor; uniform float haze;
@@ -501,6 +514,52 @@ const farCard = new THREE.Mesh(new THREE.PlaneGeometry(400, 120), new THREE.Shad
 }))
 farCard.position.z = -41.2 * .72 - 34 * .28 // just behind the second row's buildings
 world.add(farCard)
+// Glow: soft light that hangs in the damp night air around the lit tower, and a warm haze of city light along the
+// skyline. Each is a soft-edged card drawn additively, lined up with the tower in the city's own coordinates; their
+// strength follows the time of day (none by day, a trace at sunset, full at night).
+const glows = []
+{
+  const soft = (draw) => {
+    const t = canvasTexture(128, draw)
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping
+    return t
+  }
+  const round = soft((g, n) => {
+    const r = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2)
+    r.addColorStop(0, '#ffffffff'); r.addColorStop(.35, '#ffffff66'); r.addColorStop(1, '#ffffff00')
+    g.fillStyle = r; g.fillRect(0, 0, n, n)
+  })
+  const beam = soft((g, n) => {
+    const across = g.createLinearGradient(0, 0, n, 0)
+    across.addColorStop(0, '#ffffff00'); across.addColorStop(.5, '#ffffffff'); across.addColorStop(1, '#ffffff00')
+    g.fillStyle = across; g.fillRect(0, 0, n, n)
+    g.globalCompositeOperation = 'destination-in'
+    const along = g.createLinearGradient(0, 0, 0, n)
+    along.addColorStop(0, '#ffffff00'); along.addColorStop(.15, '#ffffffff'); along.addColorStop(.85, '#ffffffff'); along.addColorStop(1, '#ffffff00')
+    g.fillStyle = along; g.fillRect(0, 0, n, n)
+  })
+  const rising = soft((g, n) => {
+    const up = g.createLinearGradient(0, n, 0, 0)
+    up.addColorStop(0, '#ffffffff'); up.addColorStop(.4, '#ffffff70'); up.addColorStop(1, '#ffffff00')
+    g.fillStyle = up; g.fillRect(0, 0, n, n)
+  })
+  const air = new THREE.Group()
+  air.scale.setScalar(.72)
+  air.position.copy(skyline.position)
+  world.add(air)
+  const lift = .9, front = -35.4 + 1.6 // just in front of the tower, so nearby rooftops don't cut the glow
+  const card = (map, color, [w, h], [x, y, z], strength) => {
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({map, color, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false}))
+    mesh.position.set(x, y + lift, z)
+    air.add(mesh)
+    glows.push([mesh, strength])
+  }
+  card(beam, '#ff3040', [1.6, 12.5], [8, 5.9, front], .5)   // along the red strip
+  card(round, '#ffb59a', [6.5, 6.5], [8, 12, front], .55)   // around the pod
+  card(beam, '#ff3040', [1.8, 9], [8, 16.4, front], .5)     // up the mast
+  card(round, '#ff4050', [3, 3], [8, 18.8, front], .35)     // the tip
+  card(rising, '#ffa97a', [240, 9], [0, 3.6, -34 - 15], .32) // the city's own light, hanging over the skyline
+}
 let farStale = true
 function paintFar() {
   farStale = false
@@ -1043,17 +1102,17 @@ const times = {
   day: {
     sky: [[-1, '#a7cbe6'], [-.08, '#cfe3f0'], [0, '#f1ece4'], [.06, '#d9eaf5'], [.16, '#b4d6ef'], [.42, '#7db6e5'], [1, '#4b93d8']],
     fog: '#d4e3ee', hemi: ['#ffffff', '#4a9a82', 1.65], sun: ['#fff3e0', 2.5], rim: ['#ffd9b8', .8],
-    water: '#4d9fd8', cloud: ['#ffffff', '#ffffff', .55], lamp: ['#d9d2c6'], windows: 0, tower: 0,
+    water: '#4d9fd8', cloud: ['#ffffff', '#ffffff', .55], lamp: ['#d9d2c6'], windows: 0, tower: 0, dome: ['#ffffff', .12], glow: 0,
   },
   sunset: {
     sky: [[-1, '#8d7fbd'], [-.08, '#c7a6cc'], [0, '#e9b7cf'], [.06, '#c9a8d3'], [.16, '#9b87c4'], [.42, '#6c5ca6'], [1, '#463a80']],
     fog: '#b9a3cf', hemi: ['#efe6ff', '#3f8f80', 1.5], sun: ['#ffeef4', 2], rim: ['#ffb98f', 1.5],
-    water: '#4f96c6', cloud: ['#e6ddf6', '#d8cdf2', .7], lamp: ['#ffe4a6'], windows: .06, tower: .12,
+    water: '#4f96c6', cloud: ['#e6ddf6', '#d8cdf2', .7], lamp: ['#ffe4a6'], windows: .06, tower: .18, dome: ['#ffffff', .12], glow: .12,
   },
   night: {
     sky: [[-1, '#1c2350'], [-.08, '#2b2d63'], [0, '#3e3a78'], [.06, '#2d2e66'], [.16, '#1f2558'], [.42, '#141a46'], [1, '#0a0f33']],
     fog: '#252a5c', hemi: ['#9aa4e6', '#1f3d4c', .8], sun: ['#b9c6ff', .9], rim: ['#ffcf9e', .45],
-    water: '#2c4a80', cloud: ['#585e92', '#3b4174', .45], lamp: ['#ffd98a'], windows: .3, tower: .45,
+    water: '#2c4a80', cloud: ['#585e92', '#3b4174', .45], lamp: ['#ffd98a'], windows: .45, tower: 1.3, dome: ['#5b6cff', 1.1], glow: 1,
   },
 }
 const weathers = {
@@ -1150,7 +1209,12 @@ function setMood(time = mood.time, weather = mood.weather) {
   cloudMaterial.color.set(look.cloud[0]); cloudMaterial.emissive.set(look.cloud[1]); cloudMaterial.emissiveIntensity = look.cloud[2]
   if (sky.tint) {cloudMaterial.color.lerp(tint, .6); cloudMaterial.emissive.lerp(tint, .6)}
   for (const m of buildingMaterials) {m.emissive.copy(m.userData.glow); m.emissiveIntensity = look.windows * m.userData.share}
-  towerGlass.emissive.set(tone('#ffcfa8')); towerGlass.emissiveIntensity = look.tower
+  for (const m of towerLit) {m.emissive.set('#ff1f2e'); m.emissiveIntensity = look.tower}
+  podLights.emissive.set('#ffe6cc'); podLights.emissiveIntensity = look.tower * .75
+  for (const [mesh, strength] of glows) mesh.material.opacity = look.glow * strength
+  dome.emissive.set(look.dome[0]); dome.emissiveIntensity = look.dome[1]
+  // At night the lights run down the river in long streaks, so the reflection stretches
+  reflection.scale.y = -.72 * (night ? 1.3 : 1)
   stars.visible = night && weather === 'clear'
   moon.visible = night && weather !== 'rain'
   rain.visible = weather === 'rain'
@@ -1260,8 +1324,9 @@ async function torontoNow() {
 // Drawing --------------------------------------------------------------
 const tipPosition = new THREE.Vector3()
 let nextBlink = 2500, blinkUntil = 0, last = 0
+let dressed = false
 function render(now) {
-  if (!renderer) return
+  if (!renderer || !dressed) return // nothing is drawn until the look below is in place, so each shader is built once, finished
   const still = motion.matches
   const t = still ? 0 : now / 1000
   const dt = Math.min(.05, (now - last) / 1000)
@@ -1358,12 +1423,17 @@ const cloudFloors = clouds.map(cloud => {
   return [bounds.min.y, bounds.min.z, bounds.max.z] // clouds only drift sideways, so their height and depth never change
 })
 const rooftops = [] // every skyline triangle in world space; the city never moves
+const landmarkFaces = [] // the same, for the CN Tower and the dome alone
 skyline.updateMatrixWorld(true)
 skyline.traverse(mesh => {
   if (!mesh.isMesh) return
   const p = mesh.geometry.attributes.position, index = mesh.geometry.index
   const corner = i => probe.fromBufferAttribute(p, index ? index.getX(i) : i).applyMatrix4(mesh.matrixWorld).toArray()
-  for (let i = 0; i < (index ? index.count : p.count); i += 3) rooftops.push([corner(i), corner(i + 1), corner(i + 2)])
+  for (let i = 0; i < (index ? index.count : p.count); i += 3) {
+    const face = [corner(i), corner(i + 1), corner(i + 2)]
+    rooftops.push(face)
+    if (landmarks.has(mesh.material)) landmarkFaces.push(face)
+  }
 })
 // Where a world point lands on screen, sunk by the world's curve unless it is drawn uncurved (the clouds)
 function curved(v, bend = true) {
@@ -1446,7 +1516,50 @@ function resize() {
   farStale = true
   placeButton()
   clearTitle()
+  outlineLandmarks(width, height)
   render(performance.now())
+}
+
+// Hovering the CN Tower or the dome brings up a little picture beside the pointer, which follows it and goes
+// away again off them. The landmarks' faces are laid out in the canvas's own pixels whenever it is resized, so
+// a pointer move is just a few point-in-triangle checks.
+let landmarkShapes = []
+function outlineLandmarks(width, height) {
+  const frame = {left: 0, top: 0, width, height}
+  landmarkShapes = landmarkFaces.map(face => {
+    const p = face.map(point => toScreen(frame, point))
+    const xs = p.map(q => q[0]), ys = p.map(q => q[1])
+    return {p, box: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]}
+  })
+}
+{
+  const picture = document.createElement('img')
+  picture.className = 'landmark-pop'
+  picture.alt = ''
+  picture.setAttribute('aria-hidden', 'true')
+  let ready = false
+  picture.onload = () => {ready = true}
+  picture.src = '/toronto.png'
+  document.body.append(picture)
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+  const inside = (x, y, [a, b, c]) => {
+    const q = [x, y], d1 = side(a, b, q), d2 = side(b, c, q), d3 = side(c, a, q)
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0))
+  }
+  const over = (x, y) => landmarkShapes.some(({p, box}) => x >= box[0] && x <= box[2] && y >= box[1] && y <= box[3] && inside(x, y, p))
+  const hide = () => picture.classList.remove('on')
+  // The canvas itself takes no pointer events, so the page is watched, skipping anything with its own controls
+  document.addEventListener('pointermove', e => {
+    if (!ready || e.pointerType === 'touch') return
+    const r = canvas.getBoundingClientRect()
+    const x = e.clientX - r.left, y = e.clientY - r.top
+    if (x < 0 || y < 0 || x > r.width || y > r.height || e.target.closest('a, button, header, dialog, .scene-menu, .intro') || !over(x, y)) return hide()
+    const w = picture.offsetWidth, h = picture.offsetHeight
+    picture.style.left = (e.clientX + 18 + w > innerWidth ? e.clientX - 18 - w : e.clientX + 18) + 'px'
+    picture.style.top = Math.max(8, e.clientY - h - 12) + 'px'
+    picture.classList.add('on')
+  })
+  document.addEventListener('pointerleave', hide)
 }
 new ResizeObserver(resize).observe(stage)
 
@@ -1516,13 +1629,31 @@ setInterval(follow, 10 * 60 * 1000)
     'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
     'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 1.6 ) / 2.6 );')
   const height = `#include <project_vertex>
-  vCityY = ( modelMatrix * vec4( transformed, 1. ) ).y;`
+  vec4 cityPoint = modelMatrix * vec4( transformed, 1. );
+  vCityY = cityPoint.y;
+  vCityAcross = cityPoint.x + cityPoint.z;`
   const haze = `#include <fog_fragment>
   #ifdef USE_FOG
-    float far = .3 + .35 * smoothstep( 40., 58., vFogDepth );
-    float low = .4 * ( 1. - smoothstep( .4, 4.5, vCityY ) );
-    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, min( .82, far + low ) );
+    // Aerial perspective, as in a painted distance: colour drains away and every face drifts toward one cool
+    // blue a shade deeper than the sky, so the shapes still read as soft silhouettes; then a low mist rises
+    // from the street and washes the bases into the sky itself
+    vec3 paint = mix( gl_FragColor.rgb, vec3( dot( gl_FragColor.rgb, vec3( .3, .59, .11 ) ) ), .75 );
+    vec3 air = dot( fogColor, vec3( .3, .59, .11 ) ) * vec3( .66, .78, .96 );
+    paint = mix( paint, air, .62 + .2 * smoothstep( 38., 58., vFogDepth ) );
+    float mist = .08 + .4 * ( 1. - smoothstep( .4, 6., vCityY ) );
+    gl_FragColor.rgb = mix( paint, fogColor, mist );
   #endif`
+  // Windows shine back through the haze, the way far city lights do at night: every face is ruled into a grid
+  // of small panes (across by x + z, so fronts and sides both get them), and about half the panes, picked by a
+  // hash of the cell, are lit. The glow comes from the buildings' emissive, which the time of day sets: none by
+  // day, a hint at sunset, full at night.
+  const hazeLit = haze.replace('#endif', `  vec2 cell = vec2( vCityAcross * 3.4, vCityY * 4.2 );
+    vec2 inPane = fract( cell );
+    float pane = step( .24, inPane.x ) * step( inPane.x, .76 ) * step( .28, inPane.y ) * step( inPane.y, .78 );
+    float lit = step( .4, fract( sin( dot( floor( cell ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) );
+    gl_FragColor.rgb += totalEmissiveRadiance * ( .3 + 3.2 * pane * lit );
+  #endif`)
+  const hazeGlow = haze.replace('#endif', '  gl_FragColor.rgb += totalEmissiveRadiance;\n  #endif')
   const sink = `#include <project_vertex>
   mvPosition.y -= ${CURVE.toFixed(5)} * mvPosition.z * mvPosition.z;
   gl_Position = projectionMatrix * mvPosition;`
@@ -1531,20 +1662,22 @@ setInterval(follow, 10 * 60 * 1000)
   for (const material of materials) {
     const own = Object.hasOwn(material, 'onBeforeCompile') ? material.onBeforeCompile : null // the twinkling bulbs
     const bend = material.fog !== false, soft = material.isMeshLambertMaterial, city = cityMaterials.has(material)
+    const windowed = buildingMaterials.includes(material) // the tower's pod and the stadium glow evenly instead
     if (!bend && !soft) continue
     material.onBeforeCompile = (shader, renderer) => {
       own?.(shader, renderer)
       if (soft) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', city ? flatter : wrap)
       if (city) {
-        shader.vertexShader = 'varying float vCityY;\n' + shader.vertexShader.replace('#include <project_vertex>', height)
-        shader.fragmentShader = 'varying float vCityY;\n' + shader.fragmentShader.replace('#include <fog_fragment>', haze)
+        shader.vertexShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.vertexShader.replace('#include <project_vertex>', height)
+        shader.fragmentShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.fragmentShader.replace('#include <fog_fragment>', windowed ? hazeLit : soft ? hazeGlow : haze)
       }
       if (bend) shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', sink)
     }
-    material.customProgramCacheKey = () => [bend, soft, city, own].join('|')
+    material.customProgramCacheKey = () => [bend, soft, city, windowed, own].join('|')
   }
 }
 
+dressed = true
 resize()
 sync()
 // Lift the loading screen once the first frame is on screen and the title font has arrived
