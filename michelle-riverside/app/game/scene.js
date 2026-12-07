@@ -114,7 +114,7 @@ function bake(root) {
     const [first] = batch[0]
     const parts = batch.map(([mesh, relative]) => {
       const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
-      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && !(name === 'uv' && mesh.material.map)) g.deleteAttribute(name)
+      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal' && !(name === 'uv' && mesh.material.map) && !mesh.material.userData.keep?.includes(name)) g.deleteAttribute(name)
       if (!g.attributes.normal) g.computeVertexNormals()
       return g.applyMatrix4(relative)
     })
@@ -246,6 +246,7 @@ for (let n = 0; n < 14; n++) {
     add(cloud, jitter(new THREE.IcosahedronGeometry(r, 0), r * .3), material, [(k - puffs / 2) * 2.6 + random(), random() * 1.2, random() * 2], null, [1.5, .55, 1])
   }
   cloud.traverse(o => {o.castShadow = o.receiveShadow = false})
+  bake(cloud) // one draw per cloud rather than one per puff
   cloud.position.set(-110 + n * 16 + random() * 8, 38 + random() * 22, -120 - random() * 40) // high enough to leave the title a clear band of sky
   cloud.userData.speed = .35 + random() * .4
   world.add(cloud)
@@ -333,8 +334,13 @@ function waves(t) {
 
 // Toronto skyline on the far shore ----------------------------------------
 const skyline = new THREE.Group()
-const buildingMaterials = []
-const facades = new Map()
+// Every building shares one material: its colour is painted into the geometry and its window glow is picked from
+// facadeGlow by a per-vertex facade number, so all the near buildings draw in one call (and the far ones in another)
+const facade = solid('#ffffff', {vertexColors: true})
+facade.userData.keep = ['color', 'facade'] // the attributes bake must not strip
+const buildingMaterials = [facade]
+const facades = new Map(), facadeGlow = []
+const toneColour = tone // the plans below name their colour "tone" too
 const unreflected = new Set() // thin waterfront parts (seawall, sidewalk) the reflection can skip
 const towerGlass = solid('#4f4a72', {roughness: .35})
 // After dark the CN Tower wears Raptors red the way the real one does: the concrete stays dark, while a thin red
@@ -368,15 +374,10 @@ const landmarks = new Set([dome]) // the CN Tower's and the dome's materials, fo
       if (!clear) {
         const h = 1.2 + random() * 1.8 + downtown * (1.5 + random() * 6) + row * .5
         const tone = random() < .7 ? pick(glass) : pick(stone)
-        // Buildings share a material per colour, in three window-glow variants, so the skyline merges into few meshes
+        // Buildings come in a facade per colour, in three window-glow variants
         const key = tone + Math.abs(Math.round(x * 3)) % 3
-        let material = facades.get(key)
-        if (!material) {
-          material = solid(tone, {roughness: .45})
-          facades.set(key, material)
-          buildingMaterials.push(material)
-        }
-        const plan = {row, x0: x, x1: x + w, h, z, d, material, top: 0, topWidth: 0}
+        if (!facades.has(key)) facades.set(key, [facades.size, new THREE.Color(toneColour(tone))])
+        const plan = {row, x0: x, x1: x + w, h, z, d, facade: facades.get(key), top: 0, topWidth: 0}
         if (h > 4.5 && random() < .6) {
           plan.top = .5 + random() * 1.4
           plan.topWidth = w * (.5 + random() * .3)
@@ -421,8 +422,14 @@ const landmarks = new Set([dome]) // the CN Tower's and the dome's materials, fo
   const shown = blocks.filter(block => !hidden(block))
   for (const block of shown) {
     const mid = (block.x0 + block.x1) / 2
-    const parts = [add(skyline, new THREE.BoxGeometry(block.x1 - block.x0, block.h, block.d), block.material, [mid, block.h / 2, block.z])]
-    if (block.top) parts.push(add(skyline, new THREE.BoxGeometry(block.topWidth, block.top, block.d * .6), block.material, [mid, block.h + block.top / 2, block.z]))
+    const painted = geometry => {
+      const [id, colour] = block.facade, count = geometry.attributes.position.count
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({length: count}, () => [colour.r, colour.g, colour.b]).flat(), 3))
+      geometry.setAttribute('facade', new THREE.Float32BufferAttribute(new Array(count).fill(id), 1))
+      return geometry
+    }
+    const parts = [add(skyline, painted(new THREE.BoxGeometry(block.x1 - block.x0, block.h, block.d)), facade, [mid, block.h / 2, block.z])]
+    if (block.top) parts.push(add(skyline, painted(new THREE.BoxGeometry(block.topWidth, block.top, block.d * .6)), facade, [mid, block.h + block.top / 2, block.z]))
     if (block.row >= FAR) parts.forEach(part => part.layers.set(1))
   }
 
@@ -560,6 +567,99 @@ const glows = []
   card(round, '#ff4050', [3, 3], [8, 18.8, front], .35)     // the tip
   card(rising, '#ffa97a', [240, 9], [0, 3.6, -34 - 15], .32) // the city's own light, hanging over the skyline
 }
+// The reflection and the night glow are painted pictures too, softened once whenever the backdrop is repainted:
+// - the reflection (render layer 3, which the main view skips) is smeared mostly downward, the way rippled water
+//   stretches a far shore, and shown on a card at the waterline that sways it gently from side to side;
+// - the whole city and its reflection (layer 2) are painted small, only their bright parts kept (windows, the red
+//   tower, the blue dome), and blurred wide, then added back over the city as a glow, strongest at night.
+reflection.traverse(o => o.layers.set(3))
+skyline.traverse(o => o.layers.enable(2))
+reflection.traverse(o => o.layers.enable(2))
+for (const light of [hemi, sun, rim]) light.layers.enable(2), light.layers.enable(3)
+const quadScene = new THREE.Scene(), quadCamera = new THREE.Camera()
+const blurMaterial = new THREE.ShaderMaterial({
+  uniforms: {map: {value: null}, step: {value: new THREE.Vector2()}, bright: {value: 0}, downward: {value: 0}},
+  vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4( position.xy, 0., 1. ); }',
+  fragmentShader: `uniform sampler2D map; uniform vec2 step; uniform float bright; uniform float downward; varying vec2 vUv;
+  void main() {
+    vec4 sum = vec4( 0. ); float total = 0.;
+    for ( int i = -6; i <= 6; i++ ) {
+      float k = float( i ) + downward * 6., w = exp( -k * k / ( 18. + downward * 54. ) );
+      vec4 c = texture2D( map, vUv + step * k ); // downward: only pull from above, so it never climbs
+      if ( bright > 0. ) c *= smoothstep( bright, bright * 3., dot( c.rgb, vec3( .3, .59, .11 ) ) / max( c.a, .001 ) );
+      sum += c * w; total += w;
+    }
+    gl_FragColor = sum / total;
+  }`,
+  blending: THREE.NoBlending, depthTest: false, depthWrite: false,
+})
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blurMaterial)
+quad.frustumCulled = false
+quadScene.add(quad)
+const picture = () => new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType})
+const reflectionPictures = [picture(), picture(), picture()], glowPictures = [picture(), picture(), picture()]
+// Renders one layer of the world into the first picture, then blurs it back and forth between the other two
+// in passes of [across, down, bright-only threshold, downward only], in texels; returns the finished picture.
+function softened([raw, a, b], layer, shrink, passes) {
+  raw.setSize(Math.ceil(farScreen.x / shrink), Math.ceil(farScreen.y / shrink))
+  a.setSize(raw.width, raw.height); b.setSize(raw.width, raw.height)
+  renderer.setRenderTarget(raw)
+  camera.layers.set(layer)
+  renderer.render(world, camera)
+  camera.layers.set(0)
+  let from = raw, to = a
+  for (const [x, y, bright = 0, downward = 0] of passes) {
+    blurMaterial.uniforms.map.value = from.texture
+    blurMaterial.uniforms.step.value.set(x / raw.width, y / raw.height)
+    blurMaterial.uniforms.bright.value = bright
+    blurMaterial.uniforms.downward.value = downward
+    renderer.setRenderTarget(to)
+    renderer.render(quadScene, quadCamera)
+    const done = to
+    to = from === raw ? b : from
+    from = done
+  }
+  return from
+}
+const sink = `vec4 mv = modelViewMatrix * vec4( position, 1. );
+  mv.y -= ${CURVE.toFixed(5)} * mv.z * mv.z;
+  gl_Position = projectionMatrix * mv;`
+const reflectionCard = new THREE.Mesh(new THREE.PlaneGeometry(400, 45).rotateX(-Math.PI / 2), new THREE.ShaderMaterial({
+  uniforms: {picture: {value: null}, screen: {value: farScreen}, time: {value: 0}},
+  vertexShader: `void main() { ${sink} }`,
+  fragmentShader: `uniform sampler2D picture; uniform vec2 screen; uniform float time;
+  void main() {
+    vec2 uv = gl_FragCoord.xy / screen;
+    uv.x += ( .0022 * sin( uv.y * 240. + time * 1.7 ) + .0014 * sin( uv.y * 85. - time * 1.1 ) ) * ( 1.4 - uv.y );
+    vec4 paint = texture2D( picture, uv );
+    if ( paint.a < .01 ) discard;
+    gl_FragColor = vec4( paint.rgb / paint.a, smoothstep( 0., .6, paint.a ) * .6 * smoothstep( .2, .38, gl_FragCoord.y / screen.y ) ); // gone before the near banks
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`,
+  transparent: true, depthWrite: false, fog: false,
+}))
+// It lies nearly flat just above the ripples, from the seawall's foot toward the viewer, tipped up a little at the
+// near end to clear the water there, and is laid over the water like a sheen; the banks and the cat hide it.
+reflectionCard.position.set(0, .6, (-34 + 3.25) * .72 - 34 * .28 + 22.5)
+reflectionCard.rotation.x = .012
+reflectionCard.renderOrder = 1 // after the water
+world.add(reflectionCard)
+const glowCard = new THREE.Mesh(new THREE.PlaneGeometry(400, 120), new THREE.ShaderMaterial({
+  uniforms: {picture: {value: null}, screen: {value: farScreen}, strength: {value: 0}},
+  vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1. ); }',
+  fragmentShader: `uniform sampler2D picture; uniform vec2 screen; uniform float strength;
+  void main() {
+    gl_FragColor = vec4( texture2D( picture, gl_FragCoord.xy / screen ).rgb * strength, 1. );
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`,
+  transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending,
+}))
+glowCard.position.set(0, 10, (-34 + 5) * .72 - 34 * .28) // over the water just in front of the city, behind the near bank
+glowCard.renderOrder = -1
+world.add(glowCard)
+
 let farStale = true
 function paintFar() {
   farStale = false
@@ -572,6 +672,8 @@ function paintFar() {
   camera.layers.set(1)
   renderer.render(world, camera)
   camera.layers.set(0)
+  reflectionCard.material.uniforms.picture.value = softened(reflectionPictures, 3, 2, [[1, 0], [0, 2, 0, 1], [0, 2, 0, 1]]).texture
+  if (glowCard.visible) glowCard.material.uniforms.picture.value = softened(glowPictures, 2, 4, [[2, 0, .12], [0, 2], [4, 0], [0, 4], [7, 0], [0, 7]]).texture
   renderer.setRenderTarget(null)
   renderer.setClearColor(farClear, alpha)
 }
@@ -936,8 +1038,8 @@ const snowOutfit = new THREE.Group(), snowHat = new THREE.Group(), snowBoots = n
     eye.quaternion.copy(spot.turn)
     eye.scale.set(.7, .92, 1)
     eye.userData.height = eye.scale.y
-    add(eye, print(new THREE.RingGeometry(0, .106, 40, 5), eye, .006), eyeGreen).castShadow = false
-    add(eye, print(new THREE.RingGeometry(0, .095, 32, 4).translate(0, -.008, 0), eye, .01), eyeInk).castShadow = false
+    add(eye, print(new THREE.RingGeometry(0, .09, 40, 5), eye, .006), eyeGreen).castShadow = false
+    add(eye, print(new THREE.RingGeometry(0, .081, 32, 4).translate(0, -.007, 0), eye, .01), eyeInk).castShadow = false
     head.add(eye)
     eyes.push(eye)
 
@@ -1105,14 +1207,17 @@ const times = {
     water: '#4d9fd8', cloud: ['#ffffff', '#ffffff', .55], lamp: ['#d9d2c6'], windows: 0, tower: 0, dome: ['#ffffff', .12], glow: 0,
   },
   sunset: {
-    sky: [[-1, '#8d7fbd'], [-.08, '#c7a6cc'], [0, '#e9b7cf'], [.06, '#c9a8d3'], [.16, '#9b87c4'], [.42, '#6c5ca6'], [1, '#463a80']],
-    fog: '#b9a3cf', hemi: ['#efe6ff', '#3f8f80', 1.5], sun: ['#ffeef4', 2], rim: ['#ffb98f', 1.5],
-    water: '#4f96c6', cloud: ['#e6ddf6', '#d8cdf2', .7], lamp: ['#ffe4a6'], windows: .06, tower: .18, dome: ['#ffffff', .12], glow: .12,
+    // A blazing orange evening: a gold band on the horizon under deep orange, reddening to rose overhead, with warm
+    // light, peach clouds and slate water. Kept as is rather than drawn toward the palette, which would turn it pink.
+    raw: true,
+    sky: [[-1, '#b9502f'], [-.08, '#e9773a'], [0, '#ffc75e'], [.035, '#ffa448'], [.1, '#f57f3a'], [.24, '#e0603a'], [.5, '#bd4a4f'], [1, '#74345e']],
+    fog: '#f0955a', hemi: ['#ffcfa6', '#6e5550', 1.35], sun: ['#ffb46a', 2.3], rim: ['#ff8c40', 1.9],
+    water: '#2f4f8c', waterGlow: ['#3b5a92', .55], cloud: ['#ffb391', '#ff8a5e', .75], lamp: ['#ffe4a6'], windows: .06, tower: .18, dome: ['#ffffff', .12], glow: .12,
   },
   night: {
     sky: [[-1, '#1c2350'], [-.08, '#2b2d63'], [0, '#3e3a78'], [.06, '#2d2e66'], [.16, '#1f2558'], [.42, '#141a46'], [1, '#0a0f33']],
     fog: '#252a5c', hemi: ['#9aa4e6', '#1f3d4c', .8], sun: ['#b9c6ff', .9], rim: ['#ffcf9e', .45],
-    water: '#2c4a80', cloud: ['#585e92', '#3b4174', .45], lamp: ['#ffd98a'], windows: .45, tower: 1.3, dome: ['#5b6cff', 1.1], glow: 1,
+    water: '#2c4a80', cloud: ['#585e92', '#3b4174', .45], lamp: ['#ffd98a'], windows: .45, tower: 1.3, dome: ['#1846ff', 1.02], glow: 1,
   },
 }
 const weathers = {
@@ -1160,6 +1265,7 @@ function setSeason(name) {
 }
 // Bring each mood's sky, light and water colours into the palette too, a little more gently
 for (const look of Object.values(times)) {
+  if (look.raw) continue
   look.sky = look.sky.map(([h, hex]) => [h, tone(hex, .35)])
   for (const key of ['hemi', 'sun', 'rim', 'cloud', 'lamp']) look[key] = look[key].map(v => tone(v, .35))
   look.water = tone(look.water, .35)
@@ -1188,7 +1294,7 @@ function paintSky(stops, mix) {
   }
   c.needsUpdate = true
 }
-buildingMaterials.forEach(m => {m.userData.glow = new THREE.Color(random() < .7 ? '#ffd27a' : '#a9c8ff'); m.userData.share = .6 + random() * .6})
+for (let i = 0; i < facades.size; i++) facadeGlow.push(new THREE.Color(random() < .7 ? '#ffd27a' : '#a9c8ff').multiplyScalar(.6 + random() * .6))
 const mood = {time: 'sunset', weather: 'clear'}
 function setMood(time = mood.time, weather = mood.weather) {
   if (!times[time] || !weathers[weather]) return
@@ -1206,12 +1312,15 @@ function setMood(time = mood.time, weather = mood.weather) {
   rim.color.set(look.rim[0]); rim.intensity = look.rim[1] * sky.light
   waterMaterial.color.set(look.water)
   if (sky.tint) waterMaterial.color.lerp(tint, sky.amount * .5)
+  // A cool slate light of its own keeps the water blue under a warm sky (the sunset's), instead of muddying it brown
+  waterMaterial.emissive.set(look.waterGlow?.[0] || '#000000'); waterMaterial.emissiveIntensity = look.waterGlow?.[1] || 0
   cloudMaterial.color.set(look.cloud[0]); cloudMaterial.emissive.set(look.cloud[1]); cloudMaterial.emissiveIntensity = look.cloud[2]
   if (sky.tint) {cloudMaterial.color.lerp(tint, .6); cloudMaterial.emissive.lerp(tint, .6)}
-  for (const m of buildingMaterials) {m.emissive.copy(m.userData.glow); m.emissiveIntensity = look.windows * m.userData.share}
+  facade.emissive.set('#ffffff'); facade.emissiveIntensity = look.windows // each facade's own glow is picked in the shader
   for (const m of towerLit) {m.emissive.set('#ff1f2e'); m.emissiveIntensity = look.tower}
   podLights.emissive.set('#ffe6cc'); podLights.emissiveIntensity = look.tower * .75
-  for (const [mesh, strength] of glows) mesh.material.opacity = look.glow * strength
+  for (const [mesh, strength] of glows) {mesh.material.opacity = look.glow * strength; mesh.visible = look.glow > 0}
+  glowCard.material.uniforms.strength.value = look.glow * .59; glowCard.visible = look.glow > 0
   dome.emissive.set(look.dome[0]); dome.emissiveIntensity = look.dome[1]
   // At night the lights run down the river in long streaks, so the reflection stretches
   reflection.scale.y = -.72 * (night ? 1.3 : 1)
@@ -1382,6 +1491,7 @@ function render(now) {
     drop.position.set(splashPoint.x + Math.cos(angle) * reach * splash, .05 + 4 * splash * (1 - splash) * lift, splashPoint.z + Math.sin(angle) * reach * splash)
   }
 
+  reflectionCard.material.uniforms.time.value = t
   if (farStale) paintFar()
   renderer.render(world, camera)
 }
@@ -1566,7 +1676,20 @@ new ResizeObserver(resize).observe(stage)
 // The scene also rests while the fish editor is open: its blurred backdrop would otherwise be redone every frame
 const editor = document.getElementById('editor')
 let loop = 0, onScreen = true
-function tick(now) {render(now); loop = requestAnimationFrame(tick)}
+// Slower machines draw at a lower resolution: if most frames in a stretch of 90 arrive late (under ~40 a second),
+// the canvas steps down a quarter of a pixel per pixel, as far as three quarters. It never steps back up, so it settles.
+let counted = 0, late = 0
+function tick(now) {
+  const gap = now - last
+  render(now)
+  if (gap < 100) {counted++; if (gap > 25) late++} // longer gaps are the tab waking up, not slow drawing
+  if (counted === 90) {
+    const ratio = renderer.getPixelRatio()
+    if (late > 45 && ratio > .75) {renderer.setPixelRatio(Math.max(.75, ratio - .25)); resize()}
+    counted = late = 0
+  }
+  loop = requestAnimationFrame(tick)
+}
 function sync() {
   cancelAnimationFrame(loop)
   loop = 0
@@ -1654,6 +1777,12 @@ setInterval(follow, 10 * 60 * 1000)
     gl_FragColor.rgb += totalEmissiveRadiance * ( .3 + 3.2 * pane * lit );
   #endif`)
   const hazeGlow = haze.replace('#endif', '  gl_FragColor.rgb += totalEmissiveRadiance;\n  #endif')
+  // The stadium's dome, lit blue at night, shines through the haze in its own colour: the more coloured its light,
+  // the less haze is left (its faint white daylight glow is left as before)
+  const hazeVivid = haze.replace('#endif', `  vec3 lamp = totalEmissiveRadiance;
+    float vivid = clamp( ( max( lamp.r, max( lamp.g, lamp.b ) ) - min( lamp.r, min( lamp.g, lamp.b ) ) ) * 1.5, 0., .85 );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, lamp, vivid ) + lamp * ( 1. - .6 * vivid );
+  #endif`)
   const sink = `#include <project_vertex>
   mvPosition.y -= ${CURVE.toFixed(5)} * mvPosition.z * mvPosition.z;
   gl_Position = projectionMatrix * mvPosition;`
@@ -1669,11 +1798,18 @@ setInterval(follow, 10 * 60 * 1000)
       if (soft) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', city ? flatter : wrap)
       if (city) {
         shader.vertexShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.vertexShader.replace('#include <project_vertex>', height)
-        shader.fragmentShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.fragmentShader.replace('#include <fog_fragment>', windowed ? hazeLit : soft ? hazeGlow : haze)
+        shader.fragmentShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.fragmentShader.replace('#include <fog_fragment>', windowed ? hazeLit : material === dome ? hazeVivid : soft ? hazeGlow : haze)
+      }
+      if (windowed) {
+        shader.uniforms.facadeGlow = {value: facadeGlow}
+        shader.vertexShader = `attribute float facade;\nuniform vec3 facadeGlow[${facadeGlow.length}];\nvarying vec3 vGlow;\n` +
+          shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\n  vGlow = facadeGlow[ int( facade + .5 ) ];')
+        shader.fragmentShader = 'varying vec3 vGlow;\n' +
+          shader.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n  totalEmissiveRadiance *= vGlow;')
       }
       if (bend) shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', sink)
     }
-    material.customProgramCacheKey = () => [bend, soft, city, windowed, own].join('|')
+    material.customProgramCacheKey = () => [bend, soft, city, windowed, material === dome, own].join('|')
   }
 }
 

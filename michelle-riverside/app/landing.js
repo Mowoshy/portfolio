@@ -24,6 +24,19 @@ export const landing = `
         <div class="segmented" role="group" aria-label="Season"><button type="button" data-season="spring" aria-pressed="false">Spring</button><button type="button" data-season="summer" aria-pressed="false">Summer</button><button type="button" data-season="fall" aria-pressed="false">Fall</button><button type="button" data-season="winter" aria-pressed="false">Winter</button></div>
       </div>
 </div>
+<div id="music" class="music" role="group" aria-label="Music player">
+<div id="music-video-window" class="music-video" hidden><div id="music-video"></div></div>
+<div class="lcd"><div class="lcd-screen">
+<div class="lcd-strip" aria-hidden="true"><span class="lcd-tag lcd-note"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M9 17.5V5l10-2v12.5"/><circle cx="6.5" cy="17.5" r="2.6"/><circle cx="16.5" cy="15.5" r="2.6"/></svg></span><span class="lcd-tag">LO<br>FI</span><span class="lcd-tag">ST<br>EO</span><span class="lcd-battery"><i></i><i></i><i></i></span></div>
+<div class="lcd-title"><span id="music-title" aria-live="polite">Riverside Drift</span></div>
+<div class="lcd-row"><span class="lcd-state" aria-hidden="true"></span><button id="music-volume" class="lcd-volume" type="button" aria-label="Volume 75%, press to change" title="Volume"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15 9a4 4 0 0 1 0 6M17.5 6.5a7.5 7.5 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg><span id="music-level">75</span></button><span class="lcd-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+</div></div>
+<div class="music-keys">
+<button id="music-prev" type="button" aria-label="Previous song" title="Previous song"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="currentColor"><path d="M6 5h2.4v14H6z"/><path d="M19 5.5v13L9.5 12z"/></svg></button>
+<button id="music-play" type="button" aria-pressed="false" aria-label="Play music" title="Play music"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M3.5 5.5v13l8.5-6.5z"/><path d="M14 5.5h2.6v13H14zM18.4 5.5H21v13h-2.6z"/></svg></button>
+<button id="music-next" type="button" aria-label="Next song" title="Next song"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" fill="currentColor"><path d="M15.6 5H18v14h-2.4z"/><path d="M5 5.5v13l9.5-6.5z"/></svg></button>
+</div>
+</div>
 </section>
 <section class="projects section" id="projects" aria-labelledby="projects-title">
 <div class="section-heading">
