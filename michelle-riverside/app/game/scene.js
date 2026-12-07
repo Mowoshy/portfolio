@@ -1293,6 +1293,9 @@ follow()
 setInterval(follow, 10 * 60 * 1000)
 resize()
 sync()
+// Lift the loading screen once the first frame is on screen and the title font has arrived
+Promise.all([document.fonts?.ready, new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))])
+  .then(() => document.getElementById('loader')?.classList.add('done'))
 
 export function frame(depth = 0, ripple = 0, splash = 0) {
   Object.assign(state, {depth, ripple, splash})
