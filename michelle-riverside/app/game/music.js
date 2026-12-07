@@ -162,69 +162,58 @@ function draw() {
   drawing = playing ? requestAnimationFrame(draw) : 0
 }
 
-// The player rotates through a YouTube playlist. YouTube's rules ask that its player stay in view while it plays,
-// so a little video window opens above the player for as long as the music is on; the red player's keys drive it.
-// If YouTube can't be reached, the songs written above play instead.
-const PLAYLIST = 'PLOynI_q1Oa7Y'
-const videoWindow = el('music-video-window')
-let tube = null, tubeReady = false, useTube = true, tubeTitle = 'YouTube playlist'
+// The player rotates through the songs in public/music, in order, looping back to the first after the last.
+// Each plays through the same volume as the written songs, and the screen's spectrum reads it as it plays.
+// If a file can't be played, the songs written above play instead.
+const TRACKS = [
+  {title: 'Tales of Symphonia', artist: 'Motoi Sakuraba, Shinji Tamura & Takeshi Arai', src: '/music/001. TALES OF SYMPHONIA.mp3'},
+  {title: 'The Roost', artist: 'Manaka Kataoka & Atsuko Asahi', src: '/music/The Roost.mp3'},
+]
+const track = new Audio()
+track.preload = 'auto'
+track.crossOrigin = 'anonymous'
+let useFiles = TRACKS.length > 0, current = 0, wired = false, touched = false
 
-function loadTube() {
-  if (tube) return
-  const made = () => {
-    tube = new YT.Player('music-video', {
-      host: 'https://www.youtube-nocookie.com',
-      width: '100%', height: '100%',
-      playerVars: {listType: 'playlist', list: PLAYLIST, autoplay: 1, playsinline: 1, rel: 0, modestbranding: 1},
-      events: {
-        onReady: () => {
-          tubeReady = true
-          tube.setLoop(true) // back to the first song after the last
-          tube.setVolume(levels[level])
-          if (playing) tube.playVideo()
-        },
-        onStateChange: ({data}) => {
-          if (data === YT.PlayerState.PLAYING) {
-            tubeTitle = tube.getVideoData()?.title || tubeTitle
-            if (!playing) {playing = true}
-            show()
-          } else if (data === YT.PlayerState.PAUSED && playing) {playing = false; show()}
-        },
-        // A song that can't be played here (removed, or not allowed to embed) is skipped; if nothing will play at all,
-        // the written songs take over
-        onError: () => {
-          if (tube.getPlaylistIndex?.() >= 0 && (tube.getPlaylist?.() || []).length > 1) tube.nextVideo()
-          else fallBack()
-        },
-      },
-    })
-  }
-  if (window.YT?.Player) return made()
-  window.onYouTubeIframeAPIReady = made
-  const script = document.createElement('script')
-  script.src = 'https://www.youtube.com/iframe_api'
-  script.onerror = fallBack
-  document.head.append(script)
+function load(i) {
+  current = (i + TRACKS.length) % TRACKS.length
+  track.src = encodeURI(TRACKS[current].src)
 }
-function fallBack() {
-  if (!useTube) return
-  useTube = false
-  try {tube?.destroy()} catch {}
-  tube = null
+// The file joins the sound graph once (Web Audio allows one source per element), skipping the written songs' low-pass
+function wire() {
+  if (wired) return
+  wired = true
+  if (!audio) setUp()
+  const source = audio.createMediaElementSource(track)
+  source.connect(out.volume)
+  source.connect(meter)
+}
+track.addEventListener('ended', () => {load(current + 1); track.play()})
+track.addEventListener('error', () => {
+  if (!useFiles) return
+  useFiles = false
   const wasPlaying = playing
   playing = false
   if (wasPlaying) startSong()
   else show()
-}
+})
 
+// The screen rolls the song and artist round and round: two copies side by side, slid one copy's width and repeated,
+// so the join never shows. Only the first copy is read out.
+let shown = ''
+function roll(text) {
+  if (text === shown) return
+  shown = text
+  const copy = hidden => {const part = document.createElement('span'); part.textContent = text; if (hidden) part.setAttribute('aria-hidden', 'true'); return part}
+  title.replaceChildren(copy(false), copy(true))
+  title.style.setProperty('--roll', Math.max(6, text.length * .32) + 's')
+}
 function show() {
-  title.textContent = useTube ? tubeTitle : songs[song].title
+  const item = useFiles ? TRACKS[current] : songs[song]
+  roll(item.artist ? `${item.title} - ${item.artist}` : item.title)
   levelText.textContent = levels[level]
   volumeButton.setAttribute('aria-label', `Volume ${levels[level]}%, press to change`)
-  if (!playing || useTube) bars.forEach(bar => {bar.style.height = ''})
+  if (!playing) bars.forEach(bar => {bar.style.height = ''})
   player.classList.toggle('playing', playing)
-  player.classList.toggle('tube', useTube)
-  videoWindow.hidden = !(useTube && playing)
   playButton.setAttribute('aria-pressed', playing)
   playButton.setAttribute('aria-label', playing ? 'Pause music' : 'Play music')
   playButton.title = playing ? 'Pause music' : 'Play music'
@@ -253,16 +242,30 @@ function stopSong() {
   show()
 }
 
-playButton.addEventListener('click', () => {
-  if (!useTube) return playing ? stopSong() : startSong()
-  playing = !playing
+function playFile() {
+  wire()
+  audio.resume()
+  playing = true
   show()
-  if (!tube) loadTube()
-  else if (tubeReady) playing ? tube.playVideo() : tube.pauseVideo()
+  track.play().catch(() => {playing = false; show()})
+  if (!drawing) drawing = requestAnimationFrame(draw)
+}
+function pauseFile() {
+  track.pause()
+  playing = false
+  show()
+}
+
+playButton.addEventListener('click', () => {
+  touched = true
+  if (useFiles) playing ? pauseFile() : playFile()
+  else playing ? stopSong() : startSong()
 })
 function skip(by) {
-  if (useTube) {
-    if (tubeReady) by > 0 ? tube.nextVideo() : tube.previousVideo()
+  if (useFiles) {
+    load(current + by)
+    if (playing) playFile()
+    else show()
     return
   }
   song = (song + by + songs.length) % songs.length
@@ -274,7 +277,17 @@ prevButton.addEventListener('click', () => skip(-1))
 volumeButton.addEventListener('click', () => {
   level = (level + 1) % levels.length
   if (audio) out.volume.gain.setTargetAtTime(levels[level] / 100, audio.currentTime, .05)
-  if (tubeReady) tube.setVolume(levels[level])
   show()
 })
+// The first song is loaded with the page and starts at the visitor's first click, tap or key press anywhere (browsers
+// allow no sound before then). Pressing the player's own keys first leaves the choice to them.
+function firstTouch(e) {
+  removeEventListener('pointerdown', firstTouch, true); removeEventListener('keydown', firstTouch, true)
+  if (touched || player.contains(e.target)) return
+  touched = true
+  useFiles ? playFile() : startSong()
+}
+addEventListener('pointerdown', firstTouch, true)
+addEventListener('keydown', firstTouch, true)
+if (useFiles) load(0)
 show()

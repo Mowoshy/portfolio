@@ -25,7 +25,6 @@ export const landing = `
       </div>
 </div>
 <div id="music" class="music" role="group" aria-label="Music player">
-<div id="music-video-window" class="music-video" hidden><div id="music-video"></div></div>
 <div class="lcd"><div class="lcd-screen">
 <div class="lcd-strip" aria-hidden="true"><span class="lcd-tag lcd-note"><svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true" fill="currentColor"><path d="M9 17.5V5l10-2v12.5"/><circle cx="6.5" cy="17.5" r="2.6"/><circle cx="16.5" cy="15.5" r="2.6"/></svg></span><span class="lcd-tag">LO<br>FI</span><span class="lcd-tag">ST<br>EO</span><span class="lcd-battery"><i></i><i></i><i></i></span></div>
 <div class="lcd-title"><span id="music-title" aria-live="polite">Riverside Drift</span></div>
