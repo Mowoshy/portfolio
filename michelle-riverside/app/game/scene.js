@@ -105,7 +105,7 @@ function bake(root) {
     if (!mesh.isMesh || mesh.isInstancedMesh || !mesh.visible || Array.isArray(mesh.material)) return
     const relative = new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld)
     if (relative.determinant() < 0) return
-    const key = looks(mesh.material) + '|' + mesh.castShadow + mesh.receiveShadow
+    const key = looks(mesh.material) + '|' + mesh.castShadow + mesh.receiveShadow + '|' + mesh.layers.mask
     if (!batches.has(key)) batches.set(key, [])
     batches.get(key).push([mesh, relative])
   })
@@ -123,6 +123,7 @@ function bake(root) {
     const mesh = new THREE.Mesh(merged, first.material)
     mesh.castShadow = first.castShadow
     mesh.receiveShadow = first.receiveShadow
+    mesh.layers.mask = first.layers.mask
     for (const [old] of batch) old.removeFromParent()
     root.add(mesh)
   }
@@ -334,9 +335,8 @@ function waves(t) {
 const skyline = new THREE.Group()
 const buildingMaterials = []
 const facades = new Map()
-const unreflected = new Set() // thin waterfront parts (seawall, sidewalk, railing, lamp posts) the reflection can skip
+const unreflected = new Set() // thin waterfront parts (seawall, sidewalk) the reflection can skip
 const towerGlass = solid('#4f4a72', {roughness: .35})
-const lampGlow = flat('#ffe4a6')
 {
   const shoreZ = -34
   for (let x = -60; x < 60; x += 1.6 + random() * 2) {
@@ -345,6 +345,14 @@ const lampGlow = flat('#ffe4a6')
   }
   const glass = ['#6f78a8', '#8a8fbf', '#5b6496', '#9aa0c9', '#7380ad', '#a7a9d0', '#4f5788', '#8d9bc4']
   const stone = ['#c7a9b6', '#d9cbd3', '#b59eab', '#e3d6dc']
+  // Every building is planned first (drawing the same random numbers as ever, so the skyline keeps its shape),
+  // then built with less detail the further back its row stands, Breath of the Wild style for a camera that never moves:
+  // - the front two rows keep their rooftop blocks;
+  // - the back two rows (FAR and beyond) are plain boxes, neighbours of similar height merged into one wider block,
+  //   and are painted into a backdrop picture rather than drawn as 3D every frame (see "The painted backdrop");
+  // - a building wholly hidden behind a nearer one, from both the widest and the tallest framing, is never built.
+  const FAR = 2
+  const plans = []
   for (let row = 0; row < 4; row++) {
     for (let x = -55; x < 60; ) {
       const w = 1.1 + random() * 1.8, d = 1.1 + random() * 1.6
@@ -362,14 +370,54 @@ const lampGlow = flat('#ffe4a6')
           facades.set(key, material)
           buildingMaterials.push(material)
         }
-        add(skyline, new THREE.BoxGeometry(w, h, d), material, [x + w / 2, h / 2, z])
+        const plan = {row, x0: x, x1: x + w, h, z, d, material, top: 0, topWidth: 0}
         if (h > 4.5 && random() < .6) {
-          const top = .5 + random() * 1.4
-          add(skyline, new THREE.BoxGeometry(w * (.5 + random() * .3), top, d * .6), material, [x + w / 2, h + top / 2, z])
+          plan.top = .5 + random() * 1.4
+          plan.topWidth = w * (.5 + random() * .3)
         }
+        plans.push(plan)
       }
       x += w + .15 + random() * .5
     }
+  }
+  const blocks = []
+  for (const plan of plans) {
+    const last = blocks[blocks.length - 1]
+    if (plan.row >= FAR && last?.row === plan.row && Math.abs(last.h - plan.h) < 1 && plan.x1 - last.x0 < 5) {
+      last.x1 = plan.x1; last.h = Math.max(last.h, plan.h); last.d = Math.max(last.d, plan.d)
+    } else blocks.push(plan.row >= FAR ? {...plan, top: 0} : plan)
+  }
+  // Hidden or not, judged from the camera at both ends of its framing (see aim), in the city's own units before
+  // it is lifted and shrunk. From the eye, a box spans a range of directions across (x over distance) and its top
+  // edge sits at a steepness (height over distance); each is taken at whichever face, front or back, shows the most
+  // of a far box and the least of a near one. A building is hidden when nearer buildings (and the stadium dome)
+  // whose tops stand higher together cover its whole width, gaps between them included.
+  const views = [[.3, 2.5, 8.8], [2.2, 3.1, 12.4]].map(([x, y, z]) => [x / .72, y / .72 - .9, (z + 34 * .28) / .72])
+  const stadiumTop = {row: -1, x0: -4, x1: 4, h: 3.2, z: shoreZ - 5.4, d: 0, top: 0}
+  const hidden = block => views.every(([cx, cy, cz]) => {
+    const reach = ({z, d}) => [cz - z - d / 2, cz - z + d / 2]
+    const steep = (box, most) => (most ? Math.max : Math.min)(...reach(box).map(d => (box.h + (most ? box.top : 0) - cy) / d))
+    const span = (box, most) => {
+      const left = reach(box).map(d => (box.x0 - cx) / d), right = reach(box).map(d => (box.x1 - cx) / d)
+      return most ? [Math.min(...left), Math.max(...right)] : [Math.max(...left), Math.min(...right)]
+    }
+    const height = steep(block, true), [from, to] = span(block, true)
+    const covers = [stadiumTop, ...blocks]
+      .filter(near => near !== block && (near === stadiumTop ? block.z < near.z : near.row < block.row) && steep(near, false) > height + .002)
+      .map(near => span(near, false)).filter(([l, r]) => r > from && l < to).sort((m, n) => m[0] - n[0])
+    let reached = from
+    for (const [l, r] of covers) {
+      if (l > reached + .0005) return false
+      reached = Math.max(reached, r)
+    }
+    return reached >= to
+  })
+  const shown = blocks.filter(block => !hidden(block))
+  for (const block of shown) {
+    const mid = (block.x0 + block.x1) / 2
+    const parts = [add(skyline, new THREE.BoxGeometry(block.x1 - block.x0, block.h, block.d), block.material, [mid, block.h / 2, block.z])]
+    if (block.top) parts.push(add(skyline, new THREE.BoxGeometry(block.topWidth, block.top, block.d * .6), block.material, [mid, block.h + block.top / 2, block.z]))
+    if (block.row >= FAR) parts.forEach(part => part.layers.set(1))
   }
 
   // The stadium, with its white domed roof
@@ -399,25 +447,19 @@ const lampGlow = flat('#ffe4a6')
   add(tower, new THREE.CylinderGeometry(.05, .17, 3.4, 5), solid('#6f7378'), [0, 18.6, 0])
   skyline.add(tower)
 
-  // Lift the city onto a waterfront: a seawall, a sidewalk with lamps and a railing, and a road behind.
+  // Lift the city onto a waterfront: a seawall, a sidewalk and a road behind. (Railings and lamp posts are too
+  // thin to read from across the river, so there are none.)
   const lift = .9
   skyline.children.forEach(part => {part.position.y += lift})
-  const shore = ['#a49cb3', '#857d98', '#e8e0ea', '#615b77', '#f4eff6'].map(c => solid(c))
+  const shore = ['#a49cb3', '#857d98', '#e8e0ea', '#615b77'].map(c => solid(c))
   add(skyline, new THREE.BoxGeometry(220, lift + .4, 26), shore[0], [0, lift / 2 - .2, shoreZ - 10])
   add(skyline, new THREE.BoxGeometry(220, lift + .5, .5), shore[1], [0, lift / 2 - .25, shoreZ + 3])
   add(skyline, new THREE.BoxGeometry(220, .08, 2.5), shore[2], [0, lift + .04, shoreZ + 1.7])
   add(skyline, new THREE.BoxGeometry(220, .05, 1.5), shore[3], [0, lift + .025, shoreZ - .4])
-  add(skyline, new THREE.BoxGeometry(220, .05, .05), shore[4], [0, lift + .5, shoreZ + 2.85])
-  const metal = solid('#4a4560')
-  shore.concat(metal).forEach(m => unreflected.add(m))
-  for (let x = -90; x <= 90; x += 1.2) add(skyline, new THREE.BoxGeometry(.04, .5, .04), metal, [x, lift + .25, shoreZ + 2.85])
-  for (let x = -88; x <= 88; x += 5) {
-    add(skyline, new THREE.CylinderGeometry(.04, .06, 1.1, 5), metal, [x, lift + .55, shoreZ + 2.3])
-    add(skyline, new THREE.IcosahedronGeometry(.13, 0), lampGlow, [x, lift + 1.15, shoreZ + 2.3])
-  }
+  shore.forEach(m => unreflected.add(m))
 }
 // The far city is too far away for its shadows to reach the riverbank.
-live.add(lampGlow).add(towerGlass)
+live.add(towerGlass)
 buildingMaterials.forEach(m => live.add(m))
 skyline.traverse(o => {o.castShadow = false})
 bake(skyline)
@@ -429,10 +471,51 @@ world.add(skyline)
 const reflection = skyline.clone()
 reflection.scale.y = -.72
 reflection.traverse(o => {o.castShadow = o.receiveShadow = false})
-// The railing, lamp posts and seawall are too thin and too close to the waterline to read in the
-// rippled water, so the reflection leaves them out; the buildings, tower, stadium, shrubs and lamp glows stay.
+// The seawall and sidewalk are too thin and too close to the waterline to read in the rippled water,
+// so the reflection leaves them out; the buildings, tower, stadium and shrubs stay.
 reflection.children.filter(o => unreflected.has(o.material)).forEach(o => reflection.remove(o))
 world.add(reflection)
+// Every material the far city is drawn with, for its painted haze (see "Look")
+const cityMaterials = new Set()
+skyline.traverse(o => {if (o.material) cityMaterials.add(o.material)})
+// The painted backdrop: the far rows (and their reflection) live on render layer 1, which the main view skips.
+// They are painted at half size into a picture, only when the light, season or framing changes, and that picture
+// is shown on one card standing just behind the near rows, which hide it where they stand in front. The card
+// reads the picture by screen position, so it lines up exactly, and adds a little more haze so it sits furthest back.
+for (const light of [hemi, sun, rim]) light.layers.enable(1)
+const farPicture = new THREE.WebGLRenderTarget(1, 1, {type: THREE.HalfFloatType})
+const farScreen = new THREE.Vector2(), farClear = new THREE.Color()
+const farCard = new THREE.Mesh(new THREE.PlaneGeometry(400, 120), new THREE.ShaderMaterial({
+  uniforms: {picture: {value: farPicture.texture}, screen: {value: farScreen}, hazeColor: {value: world.fog.color}, haze: {value: .18}},
+  vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1. ); }',
+  // The picture's edges blend with its clear background, so colour is divided back out of coverage
+  fragmentShader: `uniform sampler2D picture; uniform vec2 screen; uniform vec3 hazeColor; uniform float haze;
+  void main() {
+    vec4 paint = texture2D( picture, gl_FragCoord.xy / screen );
+    if ( paint.a < .02 ) discard;
+    gl_FragColor = vec4( mix( paint.rgb / paint.a, hazeColor, haze ), smoothstep( .15, .75, paint.a ) );
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }`,
+  transparent: true, depthWrite: false, fog: false,
+}))
+farCard.position.z = -41.2 * .72 - 34 * .28 // just behind the second row's buildings
+world.add(farCard)
+let farStale = true
+function paintFar() {
+  farStale = false
+  renderer.getDrawingBufferSize(farScreen)
+  farPicture.setSize(Math.ceil(farScreen.x / 2), Math.ceil(farScreen.y / 2))
+  const alpha = renderer.getClearAlpha()
+  renderer.getClearColor(farClear)
+  renderer.setRenderTarget(farPicture)
+  renderer.setClearColor(0x000000, 0)
+  camera.layers.set(1)
+  renderer.render(world, camera)
+  camera.layers.set(0)
+  renderer.setRenderTarget(null)
+  renderer.setClearColor(farClear, alpha)
+}
 
 // Cherry blossoms -------------------------------------------------------
 // Trees, fallen blossoms, rocks and grass never move, so they share a group that is merged once built.
@@ -445,7 +528,7 @@ const canopies = []
 const flowers = []
 // Roughly where the camera sits, for skipping flowers that face away from it
 const viewer = new THREE.Vector3(1.2, 2.8, 10.5)
-const bulbs = [], toppers = [] // winter string lights and tree-top stars, in world space
+const bulbs = [] // winter string lights, in world space
 const shadows = [] // [x, z, radius] of each soft round shadow on the ground
 const flowerTones = ['#f7a9aa', '#fab9b6', '#fbcac6', '#fdd8d4', '#f4a1b3', '#f8b8c6'].map(c => new THREE.Color(tone(c)))
 const shadowTone = new THREE.Color(tone('#d892ac'))
@@ -530,7 +613,6 @@ function cherry(x, z, size) {
       if (out.dot(viewer.clone().sub(point).normalize()) > -.2) bulbs.push([point, size])
     }
   })
-  toppers.push([new THREE.Vector3(0, 2.75 + .6 * 1.12 + .14, 0).applyMatrix4(tree.matrixWorld), size])
   scenery.add(tree)
   canopies.push([x, 2.4 * size + tree.position.y, z, size])
   for (let k = 0; k < 16; k++) {
@@ -546,10 +628,10 @@ const nearCat = (x, z) => (x - 3.4) ** 2 + (z - .5) ** 2 < 2.2
 // open sky on the left belongs to the tagline.
 let edgeTree = null
 function cleared(x, z, size) {
-  const marks = [flowers.length, bulbs.length, toppers.length, canopies.length, scenery.children.length, shadows.length]
+  const marks = [flowers.length, bulbs.length, canopies.length, scenery.children.length, shadows.length]
   cherry(x, z, size)
-  flowers.length = marks[0]; bulbs.length = marks[1]; toppers.length = marks[2]; canopies.length = marks[3]; shadows.length = marks[5]
-  scenery.children.slice(marks[4]).forEach(o => scenery.remove(o))
+  flowers.length = marks[0]; bulbs.length = marks[1]; canopies.length = marks[2]; shadows.length = marks[4]
+  scenery.children.slice(marks[3]).forEach(o => scenery.remove(o))
 }
 ;[[3.4, 2.6, 1.6], [.4, 3.8, 1.8], [-2.6, 2.2, 1.5], [-5.4, 3, 1.6], [5.6, 4.8, 1.7], [-7.4, 6.6, 1.5]]
   .forEach(([z, off, s]) => cleared(leftBank(z) - off, z, s))
@@ -588,7 +670,7 @@ function cleared(x, z, size) {
   world.add(petals, hearts)
 }
 
-// Winter decorations: glowing bulbs in a few festive colours and a gold star on each tree
+// Winter decorations: glowing bulbs in a few festive colours
 const festive = new THREE.Group()
 festive.visible = false
 world.add(festive)
@@ -610,23 +692,6 @@ const lights = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.032, 0), b
     lights.setColorAt(i, bulbColors[i % bulbColors.length])
   })
   festive.add(lights)
-  // Every tree's star shares one draw call too, each turned to face the viewer
-  const star = new THREE.Shape()
-  for (let i = 0; i < 10; i++) {
-    const a = i / 10 * Math.PI * 2 + Math.PI / 2, rr = i % 2 ? .07 : .17
-    i ? star.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : star.moveTo(Math.cos(a) * rr, Math.sin(a) * rr)
-  }
-  const starGeometry = new THREE.ExtrudeGeometry(star, {depth: .05, bevelEnabled: false}).translate(0, 0, -.025)
-  const stars = new THREE.InstancedMesh(starGeometry, new THREE.MeshBasicMaterial({color: '#ffd25e'}), toppers.length)
-  const facing = new THREE.Object3D()
-  toppers.forEach(([position, size], i) => {
-    facing.position.copy(position)
-    facing.scale.setScalar(size)
-    facing.lookAt(viewer)
-    facing.updateMatrix()
-    stars.setMatrixAt(i, facing.matrix)
-  })
-  festive.add(stars)
 }
 const blink = t => {twinkleTime.value = t}
 
@@ -806,14 +871,14 @@ const snowOutfit = new THREE.Group(), snowHat = new THREE.Group(), snowBoots = n
     head.add(ear)
 
     // Smooth oval eyes printed onto the face, each point projected onto the head like a decal
-    const spot = onFace(s * .31, .05)
+    const spot = onFace(s * .35, 0)
     const eye = new THREE.Group()
     eye.position.copy(spot.point)
     eye.quaternion.copy(spot.turn)
     eye.scale.set(.7, .92, 1)
     eye.userData.height = eye.scale.y
-    add(eye, print(new THREE.RingGeometry(0, .152, 40, 5), eye, .006), eyeGreen).castShadow = false
-    add(eye, print(new THREE.RingGeometry(0, .12, 32, 4).translate(0, -.008, 0), eye, .01), eyeInk).castShadow = false
+    add(eye, print(new THREE.RingGeometry(0, .106, 40, 5), eye, .006), eyeGreen).castShadow = false
+    add(eye, print(new THREE.RingGeometry(0, .095, 32, 4).translate(0, -.008, 0), eye, .01), eyeInk).castShadow = false
     head.add(eye)
     eyes.push(eye)
 
@@ -1012,6 +1077,7 @@ function setSeason(name) {
   const look = seasons[name]
   if (!look) return
   season.name = name
+  farStale = true
   bloomHearts.visible = !!look.hearts
   festive.visible = name === 'winter'
   {
@@ -1068,6 +1134,7 @@ const mood = {time: 'sunset', weather: 'clear'}
 function setMood(time = mood.time, weather = mood.weather) {
   if (!times[time] || !weathers[weather]) return
   Object.assign(mood, {time, weather})
+  farStale = true
   const look = times[time], sky = weathers[weather], night = time === 'night'
   document.querySelector('.hero')?.setAttribute('data-time', time) // lets the sky text switch to cream at night
   if (sky.tint) tint.set(sky.tint[night ? 1 : 0])
@@ -1082,7 +1149,6 @@ function setMood(time = mood.time, weather = mood.weather) {
   if (sky.tint) waterMaterial.color.lerp(tint, sky.amount * .5)
   cloudMaterial.color.set(look.cloud[0]); cloudMaterial.emissive.set(look.cloud[1]); cloudMaterial.emissiveIntensity = look.cloud[2]
   if (sky.tint) {cloudMaterial.color.lerp(tint, .6); cloudMaterial.emissive.lerp(tint, .6)}
-  lampGlow.color.set(look.lamp[0])
   for (const m of buildingMaterials) {m.emissive.copy(m.userData.glow); m.emissiveIntensity = look.windows * m.userData.share}
   towerGlass.emissive.set(tone('#ffcfa8')); towerGlass.emissiveIntensity = look.tower
   stars.visible = night && weather === 'clear'
@@ -1122,10 +1188,45 @@ document.querySelectorAll('#mood [data-season]').forEach(b => b.addEventListener
 // The time, weather and season switches live in a small corner menu behind a weather icon
 {
   const toggle = document.getElementById('mood-toggle'), panel = document.getElementById('mood')
-  const open = show => {panel.hidden = !show; toggle.setAttribute('aria-expanded', show)}
-  toggle.addEventListener('click', () => open(panel.hidden))
-  document.addEventListener('keydown', e => {if (e.key === 'Escape' && !panel.hidden) {open(false); toggle.focus()}})
-  document.addEventListener('pointerdown', e => {if (!panel.hidden && !e.target.closest('.scene-menu')) open(false)})
+  // A red pill slides behind the chosen option in each row
+  const groups = [...panel.querySelectorAll('.segmented')]
+  for (const group of groups) {
+    const pill = document.createElement('span')
+    pill.className = 'pill'
+    pill.setAttribute('aria-hidden', 'true')
+    group.prepend(pill)
+  }
+  function slide(instant = false) {
+    if (panel.hidden) return
+    for (const group of groups) {
+      const on = group.querySelector('[aria-pressed=true]'), pill = group.querySelector('.pill')
+      if (instant) pill.style.transition = 'none'
+      pill.style.opacity = on ? 1 : 0
+      if (on) {pill.style.width = on.offsetWidth + 'px'; pill.style.transform = `translateX(${on.offsetLeft}px)`}
+      if (instant) {pill.offsetWidth; pill.style.transition = ''}
+    }
+  }
+  new MutationObserver(() => slide()).observe(panel, {subtree: true, attributeFilter: ['aria-pressed']})
+  // The rows rise in one after another from the button, and tuck back down before the menu hides
+  const isOpen = () => toggle.getAttribute('aria-expanded') === 'true'
+  let closing = 0
+  const open = show => {
+    toggle.setAttribute('aria-expanded', show)
+    clearTimeout(closing)
+    if (show) {
+      panel.classList.add('tucked')
+      panel.hidden = false
+      slide(true)
+      panel.offsetWidth // start the rise from the tucked position
+      panel.classList.remove('tucked')
+    } else {
+      panel.classList.add('tucked')
+      closing = setTimeout(() => {panel.hidden = true}, motion.matches ? 0 : 240)
+    }
+  }
+  toggle.addEventListener('click', () => open(!isOpen()))
+  document.addEventListener('keydown', e => {if (e.key === 'Escape' && isOpen()) {open(false); toggle.focus()}})
+  document.addEventListener('pointerdown', e => {if (isOpen() && !e.target.closest('.scene-menu')) open(false)})
 }
 // Toronto's season from its date: spring March to May, summer June to August, fall September to November
 function torontoSeason() {
@@ -1216,6 +1317,7 @@ function render(now) {
     drop.position.set(splashPoint.x + Math.cos(angle) * reach * splash, .05 + 4 * splash * (1 - splash) * lift, splashPoint.z + Math.sin(angle) * reach * splash)
   }
 
+  if (farStale) paintFar()
   renderer.render(world, camera)
 }
 
@@ -1312,7 +1414,7 @@ function place(scale, drop = 0) {
     }
   }
   // Keep a small gap between the title and the edge tree's leaves
-  hero.style.setProperty('--clear-left', Math.max(0, Math.ceil(edge + 20 - box.left)) + 'px')
+  hero.style.setProperty('--clear-left', Math.max(0, Math.ceil(edge + 4 - box.left)) + 'px')
   return [frame, intro.getBoundingClientRect()]
 }
 function clearTitle() {
@@ -1325,12 +1427,12 @@ function clearTitle() {
     scale = Math.max(.6, scale * (ceiling - box.top) / box.height)
     ;[frame, box] = place(scale)
   }
-  // Then let it settle a little way down the open sky (at most 36px, never right onto the rooftops), nudging back up if moving clear of the tree put it over taller towers
-  const ceiling = roofline(frame, box.left, box.right) - 14
-  const drop = Math.floor(Math.min(36, ceiling - box.bottom))
+  // Then let it settle a little way down the open sky (at most 52px, never right onto the rooftops), nudging back up if moving clear of the tree put it over taller towers
+  const ceiling = roofline(frame, box.left, box.right) - 6
+  const drop = Math.floor(Math.min(52, ceiling - box.bottom))
   if (drop < 4) return
   ;[frame, box] = place(scale, drop)
-  const over = box.bottom - (roofline(frame, box.left, box.right) - 14)
+  const over = box.bottom - (roofline(frame, box.left, box.right) - 6)
   if (over > 0) place(scale, Math.max(0, drop - Math.ceil(over)))
 }
 document.fonts?.ready.then(() => clearTitle())
@@ -1341,6 +1443,7 @@ function resize() {
   if (!width || !height) return
   renderer.setSize(width, height, false)
   aim(width / height)
+  farStale = true
   placeButton()
   clearTitle()
   render(performance.now())
@@ -1401,11 +1504,25 @@ setInterval(follow, 10 * 60 * 1000)
 // - wrapped light on every matte surface: the lit side reaches round past the edge into the shade, so
 //   forms read soft and nothing goes dark, and the hemisphere light's teal ground colour tints the rest;
 // - the curved world: everything drawn with fog sinks a little with distance (see CURVE). The sky,
-//   clouds, moon and stars are drawn without fog and stay where they are.
+//   clouds, moon and stars are drawn without fog and stay where they are;
+// - a painted haze over the far city: it fades further into the fog colour with distance and is thickest
+//   at street level, and its light is nearly flat, so the buildings read as soft layered shapes rather than
+//   lit boxes full of detail.
 {
   const wrap = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
     'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
     'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + .55 ) / 1.55 );')
+  const flatter = THREE.ShaderChunk.lights_lambert_pars_fragment.replace(
+    'float dotNL = saturate( dot( geometryNormal, directLight.direction ) );',
+    'float dotNL = saturate( ( dot( geometryNormal, directLight.direction ) + 1.6 ) / 2.6 );')
+  const height = `#include <project_vertex>
+  vCityY = ( modelMatrix * vec4( transformed, 1. ) ).y;`
+  const haze = `#include <fog_fragment>
+  #ifdef USE_FOG
+    float far = .3 + .35 * smoothstep( 40., 58., vFogDepth );
+    float low = .4 * ( 1. - smoothstep( .4, 4.5, vCityY ) );
+    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, min( .82, far + low ) );
+  #endif`
   const sink = `#include <project_vertex>
   mvPosition.y -= ${CURVE.toFixed(5)} * mvPosition.z * mvPosition.z;
   gl_Position = projectionMatrix * mvPosition;`
@@ -1413,14 +1530,18 @@ setInterval(follow, 10 * 60 * 1000)
   world.traverse(o => {if (o.material) [].concat(o.material).forEach(m => materials.add(m))})
   for (const material of materials) {
     const own = Object.hasOwn(material, 'onBeforeCompile') ? material.onBeforeCompile : null // the twinkling bulbs
-    const bend = material.fog !== false, soft = material.isMeshLambertMaterial
+    const bend = material.fog !== false, soft = material.isMeshLambertMaterial, city = cityMaterials.has(material)
     if (!bend && !soft) continue
     material.onBeforeCompile = (shader, renderer) => {
       own?.(shader, renderer)
-      if (soft) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', wrap)
+      if (soft) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', city ? flatter : wrap)
+      if (city) {
+        shader.vertexShader = 'varying float vCityY;\n' + shader.vertexShader.replace('#include <project_vertex>', height)
+        shader.fragmentShader = 'varying float vCityY;\n' + shader.fragmentShader.replace('#include <fog_fragment>', haze)
+      }
       if (bend) shader.vertexShader = shader.vertexShader.replace('#include <project_vertex>', sink)
     }
-    material.customProgramCacheKey = () => [bend, soft, own].join('|')
+    material.customProgramCacheKey = () => [bend, soft, city, own].join('|')
   }
 }
 

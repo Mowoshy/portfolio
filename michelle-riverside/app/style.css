@@ -179,6 +179,12 @@ header .wordmark{display:grid;place-items:center;width:42px;height:42px;border-r
 header nav{gap:2px;font-size:15px}
 header nav a{padding:10px 18px;border-radius:999px;transition:background .2s,color .2s}
 header nav a:hover{background:var(--pink);color:var(--red)}
+header nav{position:relative}
+header nav a{position:relative;z-index:1}
+header nav.has-hover-pill a:hover{background:transparent}
+.hover-pill{position:absolute;top:0;bottom:0;left:0;border-radius:999px;background:var(--pink);opacity:0;pointer-events:none;transition:transform .35s cubic-bezier(.3,.8,.25,1),width .35s cubic-bezier(.3,.8,.25,1),opacity .2s}
+.hover-pill.on{opacity:1}
+@media(prefers-reduced-motion:reduce){.hover-pill{transition:opacity .2s}}
 header .header-note{display:none}
 .hero{min-height:max(680px,100svh);padding-top:128px}
 @media(max-width:800px){
@@ -190,10 +196,16 @@ header .wordmark{width:38px;height:38px;font-size:21px}
 
 /* Time of day and weather switches */
 .hero .mood{position:relative;z-index:2;display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.segmented{display:inline-flex;gap:2px;padding:4px;border-radius:999px;background:#fffdf9e0;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 8px 30px #733b4326}
-.segmented button{border:0;background:transparent;color:var(--ink);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:650;transition:background .2s,color .2s}
+.segmented{position:relative;display:inline-flex;gap:2px;padding:4px;border-radius:999px;background:#fffdf9e0;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 8px 30px #733b4326}
+.segmented button{position:relative;z-index:1;border:0;background:transparent;color:var(--ink);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:650;transition:background .2s,color .2s}
 .segmented button:hover{background:var(--pink)}
-.segmented button[aria-pressed=true]{background:var(--red);color:var(--paper)}
+.segmented button[aria-pressed=true],.segmented button[aria-pressed=true]:hover{background:transparent;color:var(--paper)}
+.segmented .pill{position:absolute;top:4px;bottom:4px;left:0;border-radius:999px;background:var(--red);transition:transform .32s cubic-bezier(.3,.8,.25,1),width .32s cubic-bezier(.3,.8,.25,1),opacity .2s}
+.scene-menu .segmented{transition:opacity .22s ease,transform .3s cubic-bezier(.25,.9,.3,1.15)}
+.scene-menu .mood .segmented:nth-child(2){transition-delay:.04s}
+.scene-menu .mood .segmented:nth-child(1){transition-delay:.08s}
+.scene-menu .mood.tucked .segmented{opacity:0;transform:translateY(12px) scale(.96);transition-delay:0s}
+@media(prefers-reduced-motion:reduce){.scene-menu .segmented,.segmented .pill{transition:none}}
 
 /* A soft vignette that frames the scene like a diorama */
 .hero .scene::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse 85% 80% at 55% 45%,transparent 60%,#2b234414 85%,#2b23442e 100%)}
@@ -241,7 +253,7 @@ header .wordmark{width:38px;height:38px;font-size:21px}
 .hero[data-time=night] h1.signature{color:#ddd2c6;text-shadow:0 1px 14px #1d163099}
 @media(max-width:800px){.hero .intro{max-width:none}.signature-name{font-size:clamp(40px,12vw,56px)}.signature-line{font-size:clamp(12px,3.45vw,22px)}}
 .hero .intro{margin-left:var(--clear-left,0px);margin-top:var(--clear-top,0px)}
-@media(min-width:801px){.hero .intro{margin-left:calc(var(--clear-left,0px) - 12px)}}
+@media(min-width:801px){.hero .intro{margin-left:calc(var(--clear-left,0px) - 28px)}}
 
 /* Pixel glove cursors: an open hand at rest that points over anything clickable.
    The first line of each pair is the fallback for browsers without image-set cursors. */
