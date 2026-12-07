@@ -1,6 +1,6 @@
 export const landing = `
 <main id="top">
-<div id="loader" class="loader" role="status" aria-label="Loading"><div class="bobber" aria-hidden="true"><span class="bobber-line"></span><span class="bobber-float"></span><span class="bobber-ripple"></span></div><p>casting a line…</p></div>
+<div id="loader" class="loader" role="status"><p>Loading, thanks for your patience :)</p></div>
 <header>
 <nav aria-label="Main navigation"><a href="#projects">projects</a><a href="#about">about</a><a href="#playground">playground</a></nav><span class="header-note">made with a little love</span></header>
 <section class="hero" aria-labelledby="name">

@@ -251,16 +251,9 @@ input,textarea{cursor:text}
 button:disabled{cursor:wait}
 .signature-line{white-space:nowrap}
 
-/* Loading screen: a bobber floating on the river until the scene's first frame is drawn.
+/* Loading screen: a short note until the scene's first frame is drawn.
    If the scene never starts, it fades on its own after 12 seconds so the page stays usable. */
 .loader{position:fixed;inset:0;z-index:100;display:grid;place-content:center;justify-items:center;gap:22px;background:linear-gradient(#f9dfe2,var(--pink));color:var(--ink);transition:opacity .6s,visibility .6s;animation:loader-out .6s 12s forwards}
 .loader.done{opacity:0;visibility:hidden;pointer-events:none}
-.loader p{margin:0;font-family:var(--font-seurat),var(--font-inter),sans-serif;font-weight:700;font-size:18px;letter-spacing:.02em}
-.bobber{position:relative;width:60px;height:80px}
-.bobber-line{position:absolute;left:50%;top:0;width:2px;height:38px;margin-left:-1px;background:#733b4388}
-.bobber-float{position:absolute;left:50%;top:34px;width:26px;height:26px;margin-left:-13px;border-radius:50%;background:linear-gradient(var(--red) 50%,var(--paper) 50%);box-shadow:inset 0 0 0 2px #733b4333;animation:bob 1.6s ease-in-out infinite}
-.bobber-ripple{position:absolute;left:50%;top:62px;width:60px;height:12px;margin-left:-30px;border:2px solid #733b4355;border-radius:50%;animation:ripple 1.6s ease-out infinite}
-@keyframes bob{50%{transform:translateY(6px) rotate(-6deg)}}
-@keyframes ripple{from{transform:scale(.4);opacity:1}to{transform:scale(1.2);opacity:0}}
+.loader p{margin:0;padding:0 24px;text-align:center;font-family:var(--font-seurat),var(--font-inter),sans-serif;font-weight:700;font-size:18px;letter-spacing:.02em}
 @keyframes loader-out{to{opacity:0;visibility:hidden}}
-@media(prefers-reduced-motion:reduce){.bobber-float,.bobber-ripple{animation:none}}
