@@ -1312,7 +1312,7 @@ function place(scale, drop = 0) {
     }
   }
   // Keep a small gap between the title and the edge tree's leaves
-  hero.style.setProperty('--clear-left', Math.max(0, Math.ceil(edge + 4 - box.left)) + 'px')
+  hero.style.setProperty('--clear-left', Math.max(0, Math.ceil(edge + 20 - box.left)) + 'px')
   return [frame, intro.getBoundingClientRect()]
 }
 function clearTitle() {
@@ -1325,9 +1325,9 @@ function clearTitle() {
     scale = Math.max(.6, scale * (ceiling - box.top) / box.height)
     ;[frame, box] = place(scale)
   }
-  // Then let it settle a little way down the open sky (never right onto the rooftops), nudging back up if moving clear of the tree put it over taller towers
+  // Then let it settle a little way down the open sky (at most 36px, never right onto the rooftops), nudging back up if moving clear of the tree put it over taller towers
   const ceiling = roofline(frame, box.left, box.right) - 14
-  const drop = Math.floor(Math.min(16, ceiling - box.bottom))
+  const drop = Math.floor(Math.min(36, ceiling - box.bottom))
   if (drop < 4) return
   ;[frame, box] = place(scale, drop)
   const over = box.bottom - (roofline(frame, box.left, box.right) - 14)
