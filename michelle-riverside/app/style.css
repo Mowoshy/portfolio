@@ -241,6 +241,7 @@ header .wordmark{width:38px;height:38px;font-size:21px}
 .hero[data-time=night] h1.signature{color:#ddd2c6;text-shadow:0 1px 14px #1d163099}
 @media(max-width:800px){.hero .intro{max-width:none}.signature-name{font-size:clamp(40px,12vw,56px)}.signature-line{font-size:clamp(12px,3.45vw,22px)}}
 .hero .intro{margin-left:var(--clear-left,0px);margin-top:var(--clear-top,0px)}
+@media(min-width:801px){.hero .intro{margin-left:calc(var(--clear-left,0px) - 28px)}}
 
 /* Pixel glove cursors: an open hand at rest that points over anything clickable.
    The first line of each pair is the fallback for browsers without image-set cursors. */
@@ -257,3 +258,7 @@ button:disabled{cursor:wait}
 .loader.done{opacity:0;visibility:hidden;pointer-events:none}
 .loader p{margin:0;padding:0 24px;text-align:center;font-family:var(--font-seurat),var(--font-inter),sans-serif;font-weight:700;font-size:18px;letter-spacing:.02em}
 @keyframes loader-out{to{opacity:0;visibility:hidden}}
+
+/* Fishing status ("Waiting for a bite…", "No bites this time…"): plain white text centred at the bottom of the scene */
+.hero #status{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);z-index:3;display:block;width:max-content;max-width:min(560px,80vw);margin:0;padding:0;background:none;border-radius:0;font-family:var(--font-inter),Arial,sans-serif;font-size:15px;font-weight:500;text-align:center;color:#fff;text-shadow:0 1px 8px #2b1d2299}
+@media(max-width:800px){.hero #status{bottom:76px;font-size:14px}}

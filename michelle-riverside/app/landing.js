@@ -24,7 +24,7 @@ export const landing = `
         <div class="segmented" role="group" aria-label="Season"><button type="button" data-season="spring" aria-pressed="false">Spring</button><button type="button" data-season="summer" aria-pressed="false">Summer</button><button type="button" data-season="fall" aria-pressed="false">Fall</button><button type="button" data-season="winter" aria-pressed="false">Winter</button></div>
       </div>
 </div>
-<div class="hero-bottom"><a href="#playground">take a fishing break</a></div></section>
+</section>
 <section class="projects section" id="projects" aria-labelledby="projects-title">
 <div class="section-heading">
 <div><p class="eyebrow">lorem ipsum dolor</p><h2 id="projects-title">Lorem ipsum<span>.</span></h2></div><p>Dolor sit amet.<br>Consectetur adipiscing.</p></div>

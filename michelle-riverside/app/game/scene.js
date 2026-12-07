@@ -1227,7 +1227,8 @@ function place(scale, drop = 0) {
       }
     }
   }
-  hero.style.setProperty('--clear-left', Math.max(0, Math.ceil(edge + 28 - box.left)) + 'px')
+  // The canopy estimate runs wide, so the title may tuck slightly inside it
+  hero.style.setProperty('--clear-left', Math.max(0, Math.ceil(edge - 16 - box.left)) + 'px')
   return [frame, intro.getBoundingClientRect()]
 }
 function clearTitle() {
