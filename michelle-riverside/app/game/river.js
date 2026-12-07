@@ -12,6 +12,9 @@ function paint(canvas,data){
   c.clearRect(0,0,16,16)
   data.forEach((v,i)=>{if(v){c.fillStyle=colors[v-1];c.fillRect(i%16,i>>4,1,1)}})
 }
+// Pointer moves can arrive hundreds of times a second; repaint the grid at most once per frame
+let queued=0
+function later(){if(!queued)queued=requestAnimationFrame(()=>{queued=0;redraw()})}
 function redraw(){
   pixels.forEach((v,i)=>{
     ctx.fillStyle=v?colors[v-1]:((i+(i>>4))%2?'#e1e7da':'#f7f8ef')
@@ -48,12 +51,13 @@ function point(e){
 }
 function draw(e){
   const [x,y]=point(e), [oldX,oldY]=stroke.point
+  if(x===oldX&&y===oldY&&pixels[y*16+x]===brush)return
   const steps=Math.max(1,Math.abs(x-oldX),Math.abs(y-oldY))
   for(let i=0;i<=steps;i++){
     const a=Math.round(oldX+(x-oldX)*i/steps), b=Math.round(oldY+(y-oldY)*i/steps)
     pixels[b*16+a]=brush
   }
-  stroke.point=[x,y];cursor=y*16+x;redraw()
+  stroke.point=[x,y];cursor=y*16+x;later()
 }
 grid.onpointerdown=e=>{
   if(stroke||e.button!==0)return
@@ -83,7 +87,6 @@ async function fish(){
   el('catch').hidden=true
   el('status').textContent='Waiting for a bite…'
   el('cat').setAttribute('aria-disabled','true')
-  el('cast').setAttribute('aria-disabled','true')
   try{
     const lookup=request('catch',{seen:[...seen].slice(-100)}).then(result=>({result}),error=>({error}))
     await animate(1900,t=>frame(Math.min(1,t*5,(1-t)*5),t>.22&&t<.78?(t*7)%1:0))
@@ -102,10 +105,9 @@ async function fish(){
   }finally{
     busy=false
     el('cat').removeAttribute('aria-disabled')
-    el('cast').removeAttribute('aria-disabled')
   }
 }
-el('cat').onclick=el('cast').onclick=fish
+el('cat').onclick=fish
 el('release').onclick=async()=>{
   const status=el('editor-status')
   if(!pixels.some(Boolean)){status.textContent='Draw a fish before releasing it.';return}

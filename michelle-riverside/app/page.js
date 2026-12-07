@@ -1,5 +1,5 @@
-import Script from 'next/script'
+import Game from './game/Game.js'
 import { landing } from './landing.js'
 export default function Page() {
-  return <><div dangerouslySetInnerHTML={{__html:landing}}/><Script src="/river.js" type="module" strategy="afterInteractive"/></>
+  return <><div dangerouslySetInnerHTML={{__html:landing}}/><Game/></>
 }

@@ -1,6 +1,6 @@
 # Michelle Cheng · Riverside portfolio
 
-Run npm install, then npm run dev. Open http://localhost:3000. Edit the name or position in app/landing.js. The artwork is generated in public/scene.js and uses a 144 by 128 pixel canvas.
+Run npm install, then npm run dev. Open http://localhost:3000. Edit the name or position in app/landing.js. The low-poly 3D riverbank and cat are built with three.js in app/game/scene.js. The fishing and fish drawing live in app/game/river.js.
 
 ## Shared river
 
