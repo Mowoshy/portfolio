@@ -1539,7 +1539,7 @@ function outlineLandmarks(width, height) {
   picture.setAttribute('aria-hidden', 'true')
   let ready = false
   picture.onload = () => {ready = true}
-  picture.src = '/toronto.png'
+  picture.src = '/toronto.jpg'
   document.body.append(picture)
   const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
   const inside = (x, y, [a, b, c]) => {
