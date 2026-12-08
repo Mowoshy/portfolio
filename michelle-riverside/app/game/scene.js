@@ -497,6 +497,7 @@ reflection.children.filter(o => unreflected.has(o.material)).forEach(o => reflec
 world.add(reflection)
 // Every material the far city is drawn with, for its painted haze (see "Look")
 const cityMaterials = new Set()
+const cityDim = {value: 1} // how much of the city's hazy colour is kept, darker at night (see setMood)
 skyline.traverse(o => {if (o.material) cityMaterials.add(o.material)})
 // The painted backdrop: the far rows (and their reflection) live on render layer 1, which the main view skips.
 // They are painted at half size into a picture, only when the light, season or framing changes, and that picture
@@ -525,6 +526,7 @@ world.add(farCard)
 // skyline. Each is a soft-edged card drawn additively, lined up with the tower in the city's own coordinates; their
 // strength follows the time of day (none by day, a trace at sunset, full at night).
 const glows = []
+const domeGlows = []
 {
   const soft = (draw) => {
     const t = canvasTexture(128, draw)
@@ -560,12 +562,15 @@ const glows = []
     mesh.position.set(x, y + lift, z)
     air.add(mesh)
     glows.push([mesh, strength])
+    return mesh
   }
   card(beam, '#ff3040', [1.6, 12.5], [8, 5.9, front], .5)   // along the red strip
   card(round, '#ffb59a', [6.5, 6.5], [8, 12, front], .55)   // around the pod
   card(beam, '#ff3040', [1.8, 9], [8, 16.4, front], .5)     // up the mast
   card(round, '#ff4050', [3, 3], [8, 18.8, front], .35)     // the tip
-  card(rising, '#ffa97a', [240, 9], [0, 3.6, -34 - 15], .32) // the city's own light, hanging over the skyline
+  card(rising, '#ffa97a', [240, 9], [0, 3.6, -34 - 15], .1) // the city's own light, hanging over the skyline
+  // The dome's halo: a wide, low glow and a brighter heart over the roof, tinted the dome's own light (see setMood)
+  domeGlows.push(card(round, '#ffffff', [21, 9], [0, 2.8, -33.2], .85), card(round, '#ffffff', [11, 4.6], [0, 3.2, -33.2], .6))
 }
 // The reflection and the night glow are painted pictures too, softened once whenever the backdrop is repainted:
 // - the reflection (render layer 3, which the main view skips) is smeared mostly downward, the way rippled water
@@ -1156,14 +1161,42 @@ const splashRing = add(world, new THREE.RingGeometry(.85, 1, 22).rotateX(-Math.P
 splashRing.visible = false
 
 // Time of day and weather -------------------------------------------------
-const stars = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({color: '#fff8e6', size: 1.6, sizeAttenuation: false, fog: false, transparent: true, opacity: .9}))
+// Stars are soft round points that twinkle, each at its own pace (its phase), brightening and swelling a little
+const stars = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({color: '#fff8e6', size: 2.6, sizeAttenuation: false, fog: false, transparent: true, depthWrite: false}))
+const starTime = {value: 0}
 {
-  const spots = []
+  const spots = [], phases = []
   for (let n = 0; n < 500; n++) {
     const a = random() * Math.PI * 2, h = .08 + random() * .9, r = Math.sqrt(1 - h * h) * 190
     spots.push(Math.cos(a) * r, h * 190, Math.sin(a) * r)
+    phases.push((Math.sin(n * 12.9898) * 43758.5453) % 1) // a fixed hash, so the scene's own random numbers are untouched
+  }
+  // A denser field in the sky the camera faces (toward -z), placed by a fixed hash rather than the scene's random
+  // numbers; every ninth star is a big, bright one
+  const hash = n => {const v = Math.sin(n * 78.233 + 4.1) * 43758.5453; return v - Math.floor(v)}
+  const sizes = phases.map(() => 1)
+  for (let n = 0; n < 700; n++) {
+    const a = -Math.PI / 2 + (hash(n) - .5) * 2.4, h = .06 + hash(n + 999) ** 1.4 * .6, r = Math.sqrt(1 - h * h) * 190
+    spots.push(Math.cos(a) * r, h * 190, Math.sin(a) * r)
+    phases.push(hash(n + 2024))
+    sizes.push(n % 9 ? .7 + hash(n + 77) * .6 : 1.9)
   }
   stars.geometry.setAttribute('position', new THREE.Float32BufferAttribute(spots, 3))
+  stars.geometry.setAttribute('phase', new THREE.Float32BufferAttribute(phases, 1))
+  stars.geometry.setAttribute('starSize', new THREE.Float32BufferAttribute(sizes, 1))
+  stars.material.onBeforeCompile = shader => {
+    shader.uniforms.time = starTime
+    shader.vertexShader = `attribute float phase;
+attribute float starSize;
+uniform float time;
+varying float vTwinkle;
+` + shader.vertexShader.replace('#include <fog_vertex>', `vTwinkle = .6 + .4 * sin( time * ( 1.2 + 2. * abs( phase ) ) + phase * 6.2832 );
+  gl_PointSize *= starSize * ( .75 + .4 * vTwinkle );
+  #include <fog_vertex>`)
+    shader.fragmentShader = `varying float vTwinkle;
+` + shader.fragmentShader.replace('#include <alphatest_fragment>', `diffuseColor.a *= ( 1. - smoothstep( .15, .5, length( gl_PointCoord - .5 ) ) ) * vTwinkle;
+  #include <alphatest_fragment>`)
+  }
 }
 world.add(stars)
 const moon = add(world, new THREE.IcosahedronGeometry(7, 1), flat('#fff4d6', {fog: false}), [-70, 78, -160])
@@ -1212,7 +1245,7 @@ const times = {
     raw: true,
     sky: [[-1, '#b9502f'], [-.08, '#e9773a'], [0, '#ffc75e'], [.035, '#ffa448'], [.1, '#f57f3a'], [.24, '#e0603a'], [.5, '#bd4a4f'], [1, '#74345e']],
     fog: '#f0955a', hemi: ['#ffcfa6', '#6e5550', 1.35], sun: ['#ffb46a', 2.3], rim: ['#ff8c40', 1.9],
-    water: '#2f4f8c', waterGlow: ['#3b5a92', .55], cloud: ['#ffb391', '#ff8a5e', .75], lamp: ['#ffe4a6'], windows: .06, tower: .18, dome: ['#ffffff', .12], glow: .12,
+    water: '#2f4f8c', waterGlow: ['#3b5a92', .55], cloud: ['#ffb391', '#ff8a5e', .75], lamp: ['#ffe4a6'], windows: 0, tower: .18, dome: ['#ffffff', .12], glow: .12,
   },
   night: {
     sky: [[-1, '#1c2350'], [-.08, '#2b2d63'], [0, '#3e3a78'], [.06, '#2d2e66'], [.16, '#1f2558'], [.42, '#141a46'], [1, '#0a0f33']],
@@ -1320,10 +1353,12 @@ function setMood(time = mood.time, weather = mood.weather) {
   for (const m of towerLit) {m.emissive.set('#ff1f2e'); m.emissiveIntensity = look.tower}
   podLights.emissive.set('#ffe6cc'); podLights.emissiveIntensity = look.tower * .75
   for (const [mesh, strength] of glows) {mesh.material.opacity = look.glow * strength; mesh.visible = look.glow > 0}
-  glowCard.material.uniforms.strength.value = look.glow * .59; glowCard.visible = look.glow > 0
+  glowCard.material.uniforms.strength.value = look.glow * .18; glowCard.visible = look.glow > 0
   dome.emissive.set(look.dome[0]); dome.emissiveIntensity = look.dome[1]
+  for (const halo of domeGlows) halo.material.color.set(look.dome[0]).lerp(white, .3) // a touch paler than the roof, as light in the air
   // At night the lights run down the river in long streaks, so the reflection stretches
   reflection.scale.y = -.72 * (night ? 1.3 : 1)
+  cityDim.value = night ? .3 : 1 // the hazy grey of the city is 70% darker at night
   stars.visible = night && weather === 'clear'
   moon.visible = night && weather !== 'rain'
   rain.visible = weather === 'rain'
@@ -1492,6 +1527,7 @@ function render(now) {
   }
 
   reflectionCard.material.uniforms.time.value = t
+  starTime.value = t
   if (farStale) paintFar()
   renderer.render(world, camera)
 }
@@ -1764,7 +1800,9 @@ setInterval(follow, 10 * 60 * 1000)
     vec3 air = dot( fogColor, vec3( .3, .59, .11 ) ) * vec3( .66, .78, .96 );
     paint = mix( paint, air, .62 + .2 * smoothstep( 38., 58., vFogDepth ) );
     float mist = .08 + .4 * ( 1. - smoothstep( .4, 6., vCityY ) );
-    gl_FragColor.rgb = mix( paint, fogColor, mist );
+    // After dark (cityDim below 1, see setMood) the buildings darken but the street mist keeps more of its glow, so
+    // their bases still melt softly into it; by day and at sunset cityDim is 1 and this is the plain mix
+    gl_FragColor.rgb = mix( paint * cityDim, fogColor * mix( cityDim, 1., .6 ), mist );
   #endif`
   // Windows shine back through the haze, the way far city lights do at night: every face is ruled into a grid
   // of small panes (across by x + z, so fronts and sides both get them), and about half the panes, picked by a
@@ -1772,9 +1810,12 @@ setInterval(follow, 10 * 60 * 1000)
   // day, a hint at sunset, full at night.
   const hazeLit = haze.replace('#endif', `  vec2 cell = vec2( vCityAcross * 3.4, vCityY * 4.2 );
     vec2 inPane = fract( cell );
-    float pane = step( .24, inPane.x ) * step( inPane.x, .76 ) * step( .28, inPane.y ) * step( inPane.y, .78 );
+    // Soft-edged panes, and lights that fade into the street mist and the distance like the rest of the city
+    float pane = smoothstep( .16, .3, inPane.x ) * ( 1. - smoothstep( .7, .84, inPane.x ) )
+      * smoothstep( .2, .34, inPane.y ) * ( 1. - smoothstep( .72, .86, inPane.y ) );
     float lit = step( .4, fract( sin( dot( floor( cell ), vec2( 12.9898, 78.233 ) ) ) * 43758.5453 ) );
-    gl_FragColor.rgb += totalEmissiveRadiance * ( .3 + 3.2 * pane * lit );
+    float fade = ( 1. - .8 * mist ) * ( 1. - .35 * smoothstep( 38., 58., vFogDepth ) );
+    gl_FragColor.rgb += totalEmissiveRadiance * ( .3 + 3.2 * pane * lit ) * fade;
   #endif`)
   const hazeGlow = haze.replace('#endif', '  gl_FragColor.rgb += totalEmissiveRadiance;\n  #endif')
   // The stadium's dome, lit blue at night, shines through the haze in its own colour: the more coloured its light,
@@ -1798,7 +1839,8 @@ setInterval(follow, 10 * 60 * 1000)
       if (soft) shader.fragmentShader = shader.fragmentShader.replace('#include <lights_lambert_pars_fragment>', city ? flatter : wrap)
       if (city) {
         shader.vertexShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.vertexShader.replace('#include <project_vertex>', height)
-        shader.fragmentShader = 'varying float vCityY;\nvarying float vCityAcross;\n' + shader.fragmentShader.replace('#include <fog_fragment>', windowed ? hazeLit : material === dome ? hazeVivid : soft ? hazeGlow : haze)
+        shader.uniforms.cityDim = cityDim
+        shader.fragmentShader = 'varying float vCityY;\nvarying float vCityAcross;\nuniform float cityDim;\n' + shader.fragmentShader.replace('#include <fog_fragment>', windowed ? hazeLit : material === dome ? hazeVivid : soft ? hazeGlow : haze)
       }
       if (windowed) {
         shader.uniforms.facadeGlow = {value: facadeGlow}

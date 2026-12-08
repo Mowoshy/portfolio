@@ -166,8 +166,8 @@ function draw() {
 // Each plays through the same volume as the written songs, and the screen's spectrum reads it as it plays.
 // If a file can't be played, the songs written above play instead.
 const TRACKS = [
-  {title: 'Tales of Symphonia', artist: 'Motoi Sakuraba, Shinji Tamura & Takeshi Arai', src: '/music/001. TALES OF SYMPHONIA.mp3'},
-  {title: 'The Roost', artist: 'Manaka Kataoka & Atsuko Asahi', src: '/music/The Roost.mp3'},
+  {title: 'The Roost', artist: 'Manaka Kataoka & Atsuko Asahi', src: '/music/001. The Roost.mp3'},
+  {title: 'Tales of Symphonia', artist: 'Motoi Sakuraba, Shinji Tamura & Takeshi Arai', src: '/music/002. TALES OF SYMPHONIA.mp3'},
 ]
 const track = new Audio()
 track.preload = 'auto'
