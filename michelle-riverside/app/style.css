@@ -312,3 +312,16 @@ button:disabled{cursor:wait}
 .music.playing #music-play{color:var(--red)}
 @media(max-width:800px){.music{left:6%;bottom:12px;width:190px;padding:8px}.lcd-title{font-size:21px}.lcd-row{font-size:17px}}
 @media(prefers-reduced-motion:reduce){#music-title{animation:none}}
+/* Once the scene has drawn the player as a speaker box beside the cat (it adds .speaker), the flat player gives way to
+   it: the screen is kept for screen readers only, and its four buttons lie invisibly over the speaker's keys and
+   volume reading, placed by the scene. If the scene can't start, the flat player above stays as it is. */
+.music.speaker{inset:0;width:auto;padding:0;border-radius:0;background:none;box-shadow:none;pointer-events:none;z-index:2}
+.music.speaker :is(.lcd,.lcd-screen,.lcd-row,.music-keys){display:contents}
+.music.speaker :is(.lcd-strip,.lcd-title,.lcd-state,.lcd-bars){position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.music.speaker button{position:absolute;display:block;padding:0;border:0;border-radius:5px;background:none;box-shadow:none;color:transparent;pointer-events:auto;transition:background .15s}
+.music.speaker button>*{visibility:hidden}
+.music.speaker button:not(#music-play){z-index:1}
+.music.speaker #music-play{border-radius:12px}
+.music.speaker #music-play:hover{background:none}
+.music.speaker button:hover{background:#ffffff2e}
+.music.speaker button:focus-visible{outline:2px solid var(--red);outline-offset:2px}

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import {RoundedBoxGeometry} from 'three/examples/jsm/geometries/RoundedBoxGeometry.js'
 
 // A low-poly riverbank under cherry blossoms, looking out at the Toronto skyline,
 // with a black cat who fishes. river.js drives it through frame(depth, ripple, splash) and animate().
@@ -1136,6 +1137,106 @@ cat.rotation.y = -.8
 world.add(cat)
 shadows.push([catSpot[0], catSpot[1], .75])
 
+// The music player, as a little wooden radio on the grass beside the cat: a rounded wood case, a silver-framed grey
+// speaker grille, a row of silver keys, and a black display between two silver knobs, on black feet with a telescopic
+// aerial. The display is drawn live from the page's own player (see drawSpeaker), and the page's player buttons sit
+// invisibly over the keys, the volume knob and the case (see placeSpeakerKeys).
+const speaker = new THREE.Group()
+const speakerKeys = [] // [button id, key mesh]
+let speakerScreen = null, speakerPlay = null, speakerBody = null, speakerKnob = null
+{
+  const paint = (w, h, draw) => {
+    const c = document.createElement('canvas')
+    c.width = w; c.height = h
+    draw(c.getContext('2d'), w, h)
+    const t = new THREE.CanvasTexture(c)
+    t.colorSpace = THREE.SRGBColorSpace
+    t.anisotropy = 4
+    return t
+  }
+  // Warm oak: a honey base with long, gently wavering grain lines, darker and lighter
+  const wood = paint(256, 256, (g, w, h) => {
+    g.fillStyle = '#ad7238'; g.fillRect(0, 0, w, h)
+    let s = 7
+    const r = () => {s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296}
+    for (let n = 0; n < 70; n++) {
+      const y0 = r() * h, amp = 1 + r() * 4, freq = .01 + r() * .03, phase = r() * 6
+      g.strokeStyle = r() < .6 ? `rgba(120,72,30,${.15 + r() * .3})` : `rgba(232,186,124,${.15 + r() * .3})`
+      g.lineWidth = .6 + r() * 2.2
+      g.beginPath()
+      for (let x = 0; x <= w; x += 8) g.lineTo(x, y0 + Math.sin(x * freq + phase) * amp)
+      g.stroke()
+    }
+  })
+  // The grille: fine dark holes punched in grey metal
+  const mesh = paint(64, 64, (g, w, h) => {
+    g.fillStyle = '#9a9ca2'; g.fillRect(0, 0, w, h)
+    g.fillStyle = '#55575d'
+    for (let y = 0; y < h; y += 4) for (let x = (y / 4) % 2 * 2; x < w; x += 4) {g.beginPath(); g.arc(x + 1, y + 1, 1.15, 0, Math.PI * 2); g.fill()}
+  })
+  mesh.wrapS = mesh.wrapT = THREE.RepeatWrapping
+  mesh.repeat.set(9, 3)
+  const silver = solid('#cfd2d8'), steel = solid('#aeb2b9'), black = solid('#26252a')
+  const W = 1.15, H = .68, D = .52, foot = .04, mid = foot + H / 2, front = D / 2
+  speakerBody = add(speaker, new RoundedBoxGeometry(W, H, D, 4, .08), new THREE.MeshLambertMaterial({map: wood}), [0, mid, 0])
+  for (const [x, z] of [[-.45, -.17], [.45, -.17], [-.45, .17], [.45, .17]]) add(speaker, new THREE.BoxGeometry(.09, foot, .07), black, [x, foot / 2, z])
+  // The silver frame round the front, the grille in its upper part
+  const inner = W - .17
+  add(speaker, new THREE.BoxGeometry(W - .07, H - .07, .02), silver, [0, mid, front])
+  add(speaker, new THREE.PlaneGeometry(inner, .33), new THREE.MeshLambertMaterial({map: mesh}), [0, mid + .12, front + .011])
+  // A row of five silver keys under the grille; the middle three work the player
+  const label = draw => paint(128, 32, (g, w, h) => {
+    g.fillStyle = '#fff'; g.strokeStyle = '#fff'
+    g.font = `bold 15px ${getComputedStyle(document.body).getPropertyValue('--font-inter').trim() || 'sans-serif'}`
+    g.textAlign = 'center'; g.textBaseline = 'middle'
+    draw(g, w, h)
+  })
+  const tri = (g, x, y, dir) => {g.beginPath(); g.moveTo(x, y - 6); g.lineTo(x, y + 6); g.lineTo(x + dir * 9, y); g.fill()}
+  const keys = [
+    [null, label((g, w, h) => {g.lineWidth = 2; g.beginPath(); g.arc(30, h / 2, 6, -1.1, 4.2); g.stroke(); g.fillRect(29, h / 2 - 9, 2, 8); g.fillText('POWER', 76, h / 2 + 1)})],
+    ['music-prev', label((g, w, h) => {g.fillRect(36, h / 2 - 6, 3, 12); tri(g, 48, h / 2, -1); tri(g, 57, h / 2, -1); g.fillText('PREV', 86, h / 2 + 1)})],
+    ['music-play', label((g, w, h) => {tri(g, 34, h / 2, 1); g.fillRect(46, h / 2 - 6, 3, 12); g.fillRect(52, h / 2 - 6, 3, 12); g.fillText('P/P', 82, h / 2 + 1)})],
+    ['music-next', label((g, w, h) => {tri(g, 32, h / 2, 1); tri(g, 41, h / 2, 1); g.fillRect(50, h / 2 - 6, 3, 12); g.fillText('NEXT', 84, h / 2 + 1)})],
+    [null, label((g, w, h) => g.fillText('MODE', w / 2, h / 2 + 1))],
+  ]
+  const keyWidth = inner / keys.length
+  keys.forEach(([id, map], i) => {
+    const key = add(speaker, new THREE.BoxGeometry(keyWidth - .008, .052, .022), silver, [(i - 2) * keyWidth, mid - .07, front + .02])
+    const face = new THREE.MeshLambertMaterial({map, color: '#45444b', transparent: true})
+    add(key, new THREE.PlaneGeometry(keyWidth - .03, (keyWidth - .03) / 4), face, [0, 0, .0115]).castShadow = false
+    key.userData.rest = key.position.z
+    if (id) speakerKeys.push([id, key])
+    if (id === 'music-play') speakerPlay = face
+  })
+  // The black display panel, unlit so its white type glows after dark, between two ridged silver knobs
+  const pixels = document.createElement('canvas')
+  pixels.width = 640; pixels.height = 100
+  const texture = new THREE.CanvasTexture(pixels)
+  texture.colorSpace = THREE.SRGBColorSpace
+  texture.anisotropy = 4
+  const screenSize = [inner, inner * 100 / 640]
+  const screen = add(speaker, new THREE.PlaneGeometry(...screenSize), new THREE.MeshBasicMaterial({map: texture}), [0, mid - .18, front + .011])
+  speakerScreen = {pixels, g: pixels.getContext('2d'), texture, mesh: screen, size: screenSize}
+  for (const side of [-1, 1]) {
+    const knob = add(speaker, new THREE.CylinderGeometry(.064, .068, .05, 18), steel, [side * (inner / 2 - .085), mid - .18, front + .036], [Math.PI / 2, 0, 0])
+    add(knob, new THREE.CylinderGeometry(.05, .05, .012, 18), silver, [0, .03, 0])
+    if (side < 0) speakerKnob = knob
+  }
+  // The aerial: three thinning steel sections leaning up and away from the back corner, with a little ball on the tip
+  const aerial = new THREE.Group()
+  aerial.position.set(W / 2 - .14, foot + H - .02, -D / 2 + .1)
+  aerial.rotation.set(-.25, 0, .62)
+  ;[[.011, .32], [.008, .3], [.006, .28]].reduce((y, [r, l]) => {add(aerial, new THREE.CylinderGeometry(r, r, l, 6), silver, [0, y + l / 2, 0]); return y + l}, 0)
+  add(aerial, new THREE.SphereGeometry(.014, 8, 6), silver, [0, .9, 0])
+  speaker.add(aerial)
+  const spot = [catSpot[0] + .75, catSpot[1] + .9]
+  speaker.position.set(spot[0], ground(...spot) - .02, spot[1])
+  speaker.rotation.y = -.45 // turned toward the viewer
+  speaker.scale.setScalar(.9)
+  world.add(speaker)
+  shadows.push([spot[0], spot[1], .62])
+}
+
 const bobber = new THREE.Group()
 add(bobber, new THREE.IcosahedronGeometry(.075, 1), solid('#e8604f', {roughness: .5}), [0, .03, 0])
 add(bobber, new THREE.CylinderGeometry(.075, .04, .07, 8), solid('#f7efe2'), [0, -.03, 0])
@@ -1528,6 +1629,7 @@ function render(now) {
 
   reflectionCard.material.uniforms.time.value = t
   starTime.value = t
+  drawSpeaker(t)
   if (farStale) paintFar()
   renderer.render(world, camera)
 }
@@ -1557,6 +1659,83 @@ function placeButton() {
   }
   Object.assign(catButton.style, {left: `${left * 100}%`, top: `${top * 100}%`, width: `${(right - left) * 100}%`, height: `${(bottom - top) * 100}%`})
 }
+
+// The radio's display copies the page's player each frame: its song and artist rolling across in glowing white,
+// play or pause, the volume and the spectrum bars (which the player keeps up to date even though it isn't shown).
+const musicPlayer = document.getElementById('music')
+const musicTitle = document.getElementById('music-title'), musicLevel = document.getElementById('music-level')
+const musicBars = [...document.querySelectorAll('.lcd-bars i')]
+const lcdFont = getComputedStyle(document.body).getPropertyValue('--font-lcd').trim() || 'monospace'
+const playRed = new THREE.Color('#e0303f'), keyGrey = new THREE.Color('#45444b')
+function drawSpeaker(t) {
+  if (!speakerScreen || !musicPlayer) return
+  const {g, pixels: {width: W, height: H}, texture} = speakerScreen
+  const playing = musicPlayer.classList.contains('playing')
+  const lit = playing ? '#f4f6ff' : '#9a9cab', dim = playing ? '#8fa6ff' : '#5d6070'
+  g.fillStyle = '#141417'; g.fillRect(0, 0, W, H)
+  // Small white labels beside the knobs, as printed on the panel
+  g.fillStyle = '#d9d9de'; g.font = `18px ${lcdFont}`; g.textBaseline = 'alphabetic'
+  g.textAlign = 'left'; g.fillText('VOL', 112, 90)
+  g.textAlign = 'right'; g.fillText('TUNE', W - 112, 90)
+  // The window in the middle: song and artist rolling round (two copies a gap apart, slid along and repeated)
+  const left = 150, right = W - 150
+  g.save()
+  g.beginPath(); g.rect(left, 6, right - left, H - 12); g.clip()
+  g.shadowColor = playing ? '#9fb4ff' : 'transparent'; g.shadowBlur = 8
+  const text = musicTitle?.firstChild?.textContent || ''
+  g.fillStyle = lit; g.font = `46px ${lcdFont}`; g.textAlign = 'left'
+  const span = g.measureText(text).width + 60, x = left + 8 - (t * 55) % span
+  g.fillText(text, x, 50); g.fillText(text, x + span, 50)
+  // Below it: play or pause and the volume on the left, the spectrum on the right
+  g.shadowBlur = 0
+  g.fillStyle = dim
+  if (playing) {g.fillRect(left + 10, 64, 5, 20); g.fillRect(left + 20, 64, 5, 20)}
+  else {g.beginPath(); g.moveTo(left + 10, 64); g.lineTo(left + 10, 84); g.lineTo(left + 26, 74); g.fill()}
+  g.font = `28px ${lcdFont}`; g.fillText(`VOL ${musicLevel?.textContent || ''}`, left + 40, 84)
+  musicBars.forEach((bar, i) => {
+    const h = Math.max(2, parseFloat(bar.style.height) || 2) / 14 * 24
+    g.fillRect(right - 122 + i * 13, 86 - h, 8, h)
+  })
+  g.restore()
+  texture.needsUpdate = true
+  speakerPlay.color.copy(playing ? playRed : keyGrey)
+}
+// The page's player buttons are laid invisibly over the radio: play and pause over the whole case, so a click anywhere
+// on it works, the skip keys over their keys and the volume button over the left knob, so a click, a tap or the
+// keyboard all work the radio
+const speakerBox = new THREE.Box3()
+function placeSpeakerKeys() {
+  if (!musicPlayer?.classList.contains('speaker')) return
+  speaker.updateMatrixWorld(true)
+  const frame = canvas.getBoundingClientRect(), home = musicPlayer.getBoundingClientRect()
+  // pad: extra pixels round the small targets, so they're easier to hit
+  const cover = (button, object, pad = 0) => {
+    speakerBox.setFromObject(object)
+    let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity
+    for (let i = 0; i < 8; i++) {
+      const c = curved(new THREE.Vector3(i & 1 ? speakerBox.max.x : speakerBox.min.x, i & 2 ? speakerBox.max.y : speakerBox.min.y, i & 4 ? speakerBox.max.z : speakerBox.min.z))
+      const x = (c.x + 1) / 2 * frame.width, y = (1 - c.y) / 2 * frame.height
+      left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y)
+    }
+    Object.assign(button.style, {left: `${frame.left - home.left + left - pad}px`, top: `${frame.top - home.top + top - pad}px`, width: `${right - left + pad * 2}px`, height: `${bottom - top + pad * 2}px`})
+  }
+  for (const [id, key] of speakerKeys) {
+    const button = document.getElementById(id)
+    if (button) id === 'music-play' ? cover(button, speakerBody) : cover(button, key, 3)
+  }
+  const volume = document.getElementById('music-volume')
+  if (volume) cover(volume, speakerKnob, 3)
+}
+
+// Keys sink a little while pressed
+for (const [id, key] of speakerKeys) {
+  const button = document.getElementById(id)
+  if (!button) continue
+  const press = down => () => {key.position.z = key.userData.rest - (down ? .014 : 0); if (!loop) render(performance.now())}
+  button.addEventListener('pointerdown', press(true))
+  for (const type of ['pointerup', 'pointerleave', 'pointercancel']) button.addEventListener(type, press(false))
+}
+musicPlayer?.classList.add('speaker')
 
 // On wide screens the title keeps clear of the scene. It sits in the band of open sky between the lowest
 // edge any drifting cloud can reach and the tops of the buildings beneath it, shrinking a little when that
@@ -1605,7 +1784,7 @@ function roofline(frame, left, right) {
   }
   return top
 }
-function place(scale, drop = 0) {
+function place(scale) {
   hero.style.setProperty('--title-scale', scale)
   hero.style.setProperty('--clear-left', '0px')
   hero.style.setProperty('--clear-top', '0px')
@@ -1615,7 +1794,7 @@ function place(scale, drop = 0) {
     for (const [y, near, far] of cloudFloors) {
       for (const z of [near, far]) floor = Math.max(floor, toScreen(frame, [camera.position.x, y, z], false)[1])
     }
-    hero.style.setProperty('--clear-top', Math.max(0, Math.ceil(floor + 14 - intro.getBoundingClientRect().top)) + drop + 'px')
+    hero.style.setProperty('--clear-top', Math.max(0, Math.ceil(floor + 14 - intro.getBoundingClientRect().top)) + 'px')
   }
   const box = intro.getBoundingClientRect()
   const top = box.top - 12, bottom = box.bottom + 12, {x, z, size} = edgeTree, base = ground(x, z) - .05
@@ -1643,13 +1822,6 @@ function clearTitle() {
     scale = Math.max(.6, scale * (ceiling - box.top) / box.height)
     ;[frame, box] = place(scale)
   }
-  // Then let it settle a little way down the open sky (at most 52px, never right onto the rooftops), nudging back up if moving clear of the tree put it over taller towers
-  const ceiling = roofline(frame, box.left, box.right) - 6
-  const drop = Math.floor(Math.min(52, ceiling - box.bottom))
-  if (drop < 4) return
-  ;[frame, box] = place(scale, drop)
-  const over = box.bottom - (roofline(frame, box.left, box.right) - 6)
-  if (over > 0) place(scale, Math.max(0, drop - Math.ceil(over)))
 }
 document.fonts?.ready.then(() => clearTitle())
 
@@ -1661,6 +1833,7 @@ function resize() {
   aim(width / height)
   farStale = true
   placeButton()
+  placeSpeakerKeys()
   clearTitle()
   outlineLandmarks(width, height)
   render(performance.now())
